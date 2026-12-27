@@ -164,7 +164,7 @@ class VodCatalogViewModel @Inject constructor(
     private val activeSource: StateFlow<SourceEntity?> = sourceDao.observeActive()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, Long.MAX_VALUE), null)
 
-    private val categories: StateFlow<List<CategoryEntity>> = activeSource
+    val categories: StateFlow<List<CategoryEntity>> = activeSource
         .flatMapLatest { source ->
             if (source == null) flowOf(emptyList())
             else categoryDao.observeBySource(source.id, kind.storageValue)
@@ -459,6 +459,12 @@ class VodCatalogViewModel @Inject constructor(
 
     fun openGrid(row: BrowseRow) {
         _uiState.update { it.copy(query = "", grid = row.grid) }
+    }
+
+    fun openCategory(category: CategoryEntity) {
+        _uiState.update {
+            it.copy(query = "", grid = Grid.Category(category.id, category.name))
+        }
     }
 
     fun closeGrid() {
