@@ -36,8 +36,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
 import coil.compose.AsyncImage
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -352,6 +354,7 @@ fun FastMovieDetailScreen(
     var isPaused by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var lastInteraction by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var isBuffering by remember { mutableStateOf(false) }
     var posMs by remember { mutableLongStateOf(0L) }
     var durMs by remember { mutableLongStateOf(1L) }
     var activeUrl by remember { mutableStateOf("$dns/movie/$user/$pass/${item.id}.${item.ext}") }
@@ -368,6 +371,16 @@ fun FastMovieDetailScreen(
             isPaused = !player.isPlaying
             delay(500)
         }
+    }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
+            }
+        }
+        isBuffering = player.playbackState == Player.STATE_BUFFERING
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
     }
     LaunchedEffect(controlsVisible, lastInteraction) {
         if (!controlsVisible) return@LaunchedEffect
@@ -519,7 +532,28 @@ fun FastMovieDetailScreen(
                     detectTapGestures { showControls() }
                 },
         ) {
-            AndroidView(factory = { createLivePlayerView(it).apply { this.player = player; useController = false } }, modifier = Modifier.fillMaxSize())
+            AndroidView(
+                factory = { context ->
+                    createLivePlayerView(context).apply {
+                        this.player = player
+                        useController = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        setShutterBackgroundColor(android.graphics.Color.BLACK)
+                    }
+                },
+                update = { view ->
+                    view.player = player
+                    view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (isBuffering) {
+                CircularProgressIndicator(
+                    color = OrangeMain,
+                    modifier = Modifier.align(Alignment.Center).size(48.dp),
+                    strokeWidth = 4.dp,
+                )
+            }
             if (controlsVisible) CustomOverlayControls(true)
         }
         return
@@ -533,7 +567,28 @@ fun FastMovieDetailScreen(
                 },
         ) {
             if (isPlaying) {
-                AndroidView(factory = { createLivePlayerView(it).apply { this.player = player; useController = false } }, modifier = Modifier.fillMaxSize())
+                AndroidView(
+                    factory = { context ->
+                        createLivePlayerView(context).apply {
+                            this.player = player
+                            useController = false
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            setShutterBackgroundColor(android.graphics.Color.BLACK)
+                        }
+                    },
+                    update = { view ->
+                        view.player = player
+                        view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                if (isBuffering) {
+                    CircularProgressIndicator(
+                        color = OrangeMain,
+                        modifier = Modifier.align(Alignment.Center).size(48.dp),
+                        strokeWidth = 4.dp,
+                    )
+                }
                 if (controlsVisible) CustomOverlayControls(false)
             } else {
                 AsyncImage(model = item.icon, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
