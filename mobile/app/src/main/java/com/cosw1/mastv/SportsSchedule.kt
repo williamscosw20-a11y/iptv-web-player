@@ -418,11 +418,13 @@ fun SportsScreen(
                 it.title == match.title && kotlin.math.abs(it.startUtc - match.startUtc) < 60 * 60 * 1000
             }.map(ScheduledSportEvent::channel).distinctBy(StreamItem::id)
             val channelsToShow = if (channels.isEmpty()) listOf(match.channel) else channels
-            SportMatchDetail(match, channelsToShow, timeFormat) {
-                selectedMatch = null
-            } { channel ->
-                onSelectMatch(channel)
-            }
+            SportMatchDetail(
+                match,
+                channelsToShow,
+                timeFormat,
+                onClose = { selectedMatch = null },
+                onPlay = onSelectMatch,
+            )
         } else when {
             loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = OrangeMain)
@@ -620,62 +622,62 @@ private fun SportEventRow(
             Icon(Icons.Default.PlayArrow, contentDescription = "Reproducir evento", tint = Color.White)
         }
     }
+}
 
-    @Composable
-    private fun SportMatchDetail(
-        event: ScheduledSportEvent,
-        channels: List<StreamItem>,
-        timeFormat: SimpleDateFormat,
-        onClose: () -> Unit,
-        onPlay: (StreamItem) -> Unit,
+@Composable
+private fun SportMatchDetail(
+    event: ScheduledSportEvent,
+    channels: List<StreamItem>,
+    timeFormat: SimpleDateFormat,
+    onClose: () -> Unit,
+    onPlay: (StreamItem) -> Unit,
+) {
+    val teams = event.title.split(Regex("\\s+(?:vs\\.?|v\\.?|contra|[-–—])\\s+", RegexOption.IGNORE_CASE), limit = 2)
+    Column(
+        Modifier.fillMaxSize().background(BgDark).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        val teams = event.title.split(Regex("\\s+(?:vs\\.?|v\\.?|contra|[-–—])\\s+", RegexOption.IGNORE_CASE), limit = 2)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose, modifier = Modifier.size(38.dp).clip(CircleShape).background(CardDark)) {
+                Icon(Icons.Default.ExpandLess, contentDescription = "Cerrar detalle", tint = Color.White)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text("DÓNDE VERLO", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black)
+        }
         Column(
-            Modifier.fillMaxSize().background(BgDark).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardDark).padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose, modifier = Modifier.size(38.dp).clip(CircleShape).background(CardDark)) {
-                    Icon(Icons.Default.ExpandLess, contentDescription = "Cerrar detalle", tint = Color.White)
-                }
-                Spacer(Modifier.width(8.dp))
-                Text("DÓNDE VERLO", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black)
-            }
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardDark).padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(event.league.uppercase(Locale.ROOT), color = OrangeMain, fontSize = 10.sp, fontWeight = FontWeight.Black)
-                Spacer(Modifier.height(8.dp))
-                if (teams.size == 2) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
-                        listOf(teams[0].trim(), teams[1].trim()).forEachIndexed { index, team ->
-                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(Modifier.size(48.dp).clip(CircleShape).background(Color(0xFF27272A)), contentAlignment = Alignment.Center) {
-                                    Text(team.take(2).uppercase(Locale.ROOT), color = Color.White, fontWeight = FontWeight.Black)
-                                }
-                                Spacer(Modifier.height(6.dp))
-                                Text(team, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+            Text(event.league.uppercase(Locale.ROOT), color = OrangeMain, fontSize = 10.sp, fontWeight = FontWeight.Black)
+            Spacer(Modifier.height(8.dp))
+            if (teams.size == 2) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
+                    listOf(teams[0].trim(), teams[1].trim()).forEachIndexed { index, team ->
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(Modifier.size(48.dp).clip(CircleShape).background(Color(0xFF27272A)), contentAlignment = Alignment.Center) {
+                                Text(team.take(2).uppercase(Locale.ROOT), color = Color.White, fontWeight = FontWeight.Black)
                             }
-                            if (index == 0) Text("vs", color = Color.Gray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(6.dp))
+                            Text(team, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 2)
                         }
+                        if (index == 0) Text("vs", color = Color.Gray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
-                } else {
-                    Text(event.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black)
                 }
-                Text(timeFormat.format(Date(event.startUtc)), color = Color.Gray, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
+            } else {
+                Text(event.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black)
             }
-            Text("CANALES DISPONIBLES", color = Color.Gray, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(channels, key = StreamItem::id) { channel ->
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(OrangeMain)
-                            .clickable { onPlay(channel) }.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(channel.name.uppercase(Locale.ROOT), color = Color.White, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
-                        Icon(Icons.Default.PlayArrow, contentDescription = "Reproducir ${channel.name}", tint = Color.White)
-                    }
+            Text(timeFormat.format(Date(event.startUtc)), color = Color.Gray, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
+        }
+        Text("CANALES DISPONIBLES", color = Color.Gray, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(channels, key = StreamItem::id) { channel ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(OrangeMain)
+                        .clickable { onPlay(channel) }.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(channel.name.uppercase(Locale.ROOT), color = Color.White, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
+                    Icon(Icons.Default.PlayArrow, contentDescription = "Reproducir ${channel.name}", tint = Color.White)
                 }
             }
         }
