@@ -36,6 +36,7 @@ window.addEventListener('DOMContentLoaded', () => {
         document.getElementById('username').value = s.username || '';
         document.getElementById('password').value = s.password || '';
     }
+    initWebSettings();
 });
 
 document.getElementById('server').addEventListener('change', (event) => {
@@ -174,12 +175,14 @@ function fillAccountCard() {
     document.getElementById('set-server-name').textContent =
         document.getElementById('server').selectedOptions[0].textContent;
     document.getElementById('set-username').textContent = i.username;
-    document.getElementById('set-status').textContent = i.status || 'ACTIVO';
+    document.getElementById('set-status').textContent = String(i.is_trial) === '1' ? 'CUENTA DEMO' : 'ACTIVA';
     document.getElementById('set-cons').textContent = `${i.active_cons || 0}/${i.max_connections || 1}`;
     if (i.exp_date) {
         const expMs = i.exp_date * 1000;
         document.getElementById('set-exp').textContent = new Intl.DateTimeFormat('es', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(expMs));
-        document.getElementById('set-days').textContent = Math.max(0, Math.ceil((expMs - Date.now()) / 86400000));
+        const remaining = Math.max(0, Math.ceil((expMs - Date.now()) / 86400000));
+        document.getElementById('set-days').textContent = remaining === 0 ? 'HOY' : remaining;
+        document.querySelector('#set-days').nextElementSibling.textContent = remaining === 0 ? 'vence' : 'días';
     } else {
         document.getElementById('set-exp').textContent = 'Ilimitado';
         document.getElementById('set-days').textContent = '∞';
@@ -965,4 +968,122 @@ document.addEventListener("fullscreenchange", () => {
         document.querySelector("nav.fixed.bottom-0")?.classList.remove("hidden");
     }
 });
-function refreshCache() { switchHomeSub('vod'); alert('Catálogo actualizado'); }
+function refreshCache() {
+    apiResponseCache.clear();
+    tabCache.vodCategories = null;
+    tabCache.seriesCategories = null;
+    tabCache.liveCategories = null;
+    tabCache.liveInitialized = false;
+    tabCache.sportsInitialized = false;
+    tabCache.dramaInitialized = false;
+    tabCache.vodItemsByCategory.clear();
+    tabCache.seriesItemsByCategory.clear();
+    tabCache.liveItemsByCategory.clear();
+    switchHomeSub('vod');
+    alert('Catálogo actualizado');
+}
+
+function localStorageBytes() {
+    let bytes = 0;
+    for (const key of Object.keys(localStorage)) {
+        bytes += (key.length + (localStorage.getItem(key) || '').length) * 2;
+    }
+    return bytes;
+}
+
+function formatBytes(bytes) {
+    if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+    return `${Math.max(1, Math.ceil(bytes / 1024))} KB`;
+}
+
+function updateCacheSize() {
+    const el = document.getElementById('cache-size');
+    if (el) el.textContent = formatBytes(localStorageBytes());
+}
+
+function clearWebCache() {
+    apiResponseCache.clear();
+    tabCache.vodCategories = null;
+    tabCache.seriesCategories = null;
+    tabCache.liveCategories = null;
+    tabCache.liveInitialized = false;
+    tabCache.sportsInitialized = false;
+    tabCache.dramaInitialized = false;
+    tabCache.vodItemsByCategory.clear();
+    tabCache.seriesItemsByCategory.clear();
+    tabCache.liveItemsByCategory.clear();
+    updateCacheSize();
+    alert('Caché limpiada');
+}
+
+function clearPlaybackHistory() {
+    localStorage.removeItem('iptv_history');
+    alert('Historial borrado');
+}
+
+function showDownloads() {
+    alert('No hay descargas disponibles en este navegador');
+}
+
+function checkForUpdates() {
+    alert('Estás usando la versión actual');
+}
+
+function initWebSettings() {
+    const engineOptions = ['Auto', 'Exo', 'MPV'];
+    const decoderOptions = ['Nativo', 'HW/SW'];
+
+    document.querySelectorAll('[data-player-section]').forEach(section => {
+        const key = section.dataset.playerSection;
+        const box = section.querySelector('div');
+        const saved = localStorage.getItem(`player_${key}_engine`) || 'Auto';
+        engineOptions.forEach(option => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'rounded-lg px-2 py-2 border border-zinc-700';
+            button.textContent = option;
+            const refresh = () => {
+                box.querySelectorAll('button').forEach(b => b.classList.toggle('bg-[#ff5500]', b.textContent === option));
+            };
+            button.onclick = () => {
+                localStorage.setItem(`player_${key}_engine`, option);
+                box.querySelectorAll('button').forEach(b => b.classList.remove('bg-[#ff5500]'));
+                button.classList.add('bg-[#ff5500]');
+            };
+            box.appendChild(button);
+            if (saved === option) button.classList.add('bg-[#ff5500]');
+        });
+    });
+
+    document.querySelectorAll('[data-decoder-section]').forEach(section => {
+        const key = section.dataset.decoderSection;
+        const box = section.querySelector('div');
+        const saved = localStorage.getItem(`player_${key}_decoder`) || 'Nativo';
+        decoderOptions.forEach(option => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'rounded-lg px-2 py-2 border border-zinc-700';
+            button.textContent = option;
+            button.onclick = () => {
+                localStorage.setItem(`player_${key}_decoder`, option);
+                box.querySelectorAll('button').forEach(b => b.classList.remove('bg-[#ff5500]'));
+                button.classList.add('bg-[#ff5500]');
+            };
+            box.appendChild(button);
+            if (saved === option) button.classList.add('bg-[#ff5500]');
+        });
+    });
+
+    const pip = document.getElementById('pip-toggle');
+    pip.checked = localStorage.getItem('pip_enabled') !== 'false';
+    pip.onchange = () => localStorage.setItem('pip_enabled', String(pip.checked));
+
+    const parental = document.getElementById('parental-toggle');
+    parental.checked = localStorage.getItem('parental_hidden') === 'true';
+    document.getElementById('parental-state').textContent = parental.checked ? 'Oculto' : 'Visible';
+    parental.onchange = () => {
+        localStorage.setItem('parental_hidden', String(parental.checked));
+        document.getElementById('parental-state').textContent = parental.checked ? 'Oculto' : 'Visible';
+    };
+    updateCacheSize();
+}

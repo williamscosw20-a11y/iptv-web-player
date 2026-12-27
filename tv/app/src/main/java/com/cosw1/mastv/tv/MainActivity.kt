@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.iptv.core.designsystem.tv.tvFocusAffordance
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -404,6 +405,7 @@ fun MastvMobileApp() {
                 navs.forEachIndexed { idx, p ->
                     NavigationBarItem(
                         selected = currentTab == idx,
+                        modifier = Modifier.tvFocusAffordance(),
                         onClick = {
                             if (idx != 1) {
                                 exoPlayer.pause()
@@ -470,7 +472,7 @@ fun MastvMobileApp() {
                     playUrl(m3uMap[channel.name.trim().lowercase(Locale.ROOT)] ?: "${selectedServer.url}/live/$username/$password/${channel.id}")
                 }
                 3 -> VodHomeScreen(selectedServer.url, username, password, true, apiCache) { u, t -> fullscreenVideo = u to t; playUrl(u) }
-                4 -> SettingsScreen(username, expText, daysLeft, consText, selectedServer.name) {
+                4 -> SettingsScreen(username, expText, daysLeft, consText, selectedServer.name, accountType) {
                     exoPlayer.stop()
                     apiCache.clear()
                     prefs.edit().remove("user").remove("pass").apply()
@@ -1330,15 +1332,81 @@ fun VodHomeScreen(dns: String, user: String, pass: String, isDramaOnly: Boolean,
 }
 
 @Composable
-fun SettingsScreen(user: String, exp: String, days: String, cons: String, serverName: String, onLogout: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(OrangeMain, Color(0xFFFF8800))), RoundedCornerShape(18.dp)).padding(20.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column { Text(user, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black); Text("Vence: $exp", color = Color.White.copy(0.9f), fontSize = 12.sp); Text("Dispositivos: $cons en uso", color = Color.White.copy(0.9f), fontSize = 12.sp) }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) { Text(days, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black); Text("días", color = Color.White, fontSize = 12.sp) }
+fun SettingsScreen(user: String, exp: String, days: String, cons: String, serverName: String, accountType: String, onLogout: () -> Unit) {
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("mastv_prefs", Context.MODE_PRIVATE) }
+    var pipEnabled by remember { mutableStateOf(prefs.getBoolean("pip_enabled", true)) }
+    var parentalVisible by remember { mutableStateOf(!prefs.getBoolean("parental_hidden", false)) }
+    val today = days == "0" || days.equals("HOY", ignoreCase = true)
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            Row(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(OrangeMain, Color(0xFFFF8800))), RoundedCornerShape(18.dp)).padding(20.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(user, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
+                        Text(if (accountType == "DEMO") "CUENTA DEMO" else "ACTIVA", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Black, modifier = Modifier.background(Color.Black.copy(alpha = 0.25f), RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 3.dp).tvFocusAffordance())
+                    }
+                    Text("Vence: $exp", color = Color.White.copy(0.9f), fontSize = 12.sp)
+                    Text("Dispositivos: $cons en uso", color = Color.White.copy(0.9f), fontSize = 12.sp)
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(if (today) "HOY" else days, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black)
+                    Text(if (today) "vence" else "días", color = Color.White, fontSize = 12.sp)
+                }
+            }
         }
-        Card(colors = CardDefaults.cardColors(containerColor = CardDark), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) { Text("Servidor: $serverName", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp); Text("Motor nativo: Media3 / ExoPlayer HLS + TS", color = Color.Gray, fontSize = 12.sp) }
+        item { Text("APLICACIÓN", color = Color.Gray, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+        item {
+            TvSettingsAction("Verificar actualizaciones") {}
+            TvSettingsAction("Actualizar listas de contenido") {}
         }
-        Button(onClick = onLogout, colors = ButtonDefaults.buttonColors(containerColor = OrangeMain), modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(12.dp)) { Text("Cerrar Sesión", color = Color.White, fontWeight = FontWeight.Bold) }
+        item { Text("DESCARGAS E HISTORIAL", color = Color.Gray, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+        item {
+            TvSettingsAction("Mis descargas") {}
+            TvSettingsAction("Borrar historial") {}
+        }
+        item { Text("REPRODUCTOR", color = Color.Gray, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+        item {
+            TvSettingsAction("Directo: Auto · Exo · MPV") {}
+            TvSettingsAction("Directo · Nativo / HW/SW") {}
+            TvSettingsAction("Cine: Auto · Exo · MPV") {}
+            TvSettingsAction("Cine · Nativo / HW/SW") {}
+            TvSettingsAction("Series: Auto · Exo · MPV") {}
+            TvSettingsAction("Series · Nativo / HW/SW") {}
+            Row(Modifier.fillMaxWidth().padding(12.dp).tvFocusAffordance(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Ventana flotante (PiP)", color = Color.White, modifier = Modifier.weight(1f))
+                Switch(checked = pipEnabled, onCheckedChange = { pipEnabled = it; prefs.edit().putBoolean("pip_enabled", it).apply() })
+            }
+        }
+        item { Text("CUENTA", color = Color.Gray, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+        item {
+            TvSettingsAction("Información del usuario") {}
+            Row(Modifier.fillMaxWidth().padding(12.dp).tvFocusAffordance(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Control parental", color = Color.White)
+                    Text(if (parentalVisible) "Visible" else "Oculto", color = Color.Gray, fontSize = 11.sp)
+                }
+                Switch(checked = parentalVisible, onCheckedChange = { parentalVisible = it; prefs.edit().putBoolean("parental_hidden", !it).apply() })
+            }
+            TvSettingsAction("Limpiar Caché") {}
+        }
+        item {
+            Button(onClick = onLogout, colors = ButtonDefaults.buttonColors(containerColor = OrangeMain), modifier = Modifier.fillMaxWidth().height(50.dp).tvFocusAffordance(), shape = RoundedCornerShape(12.dp)) { Text("CERRAR SESIÓN", color = Color.White, fontWeight = FontWeight.Black) }
+        }
+    }
+}
+
+@Composable
+private fun TvSettingsAction(title: String, onClick: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = CardDark),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).tvFocusAffordance().clickable(onClick = onClick),
+    ) {
+        Text(title, color = Color.White, modifier = Modifier.padding(14.dp), fontWeight = FontWeight.Bold)
     }
 }

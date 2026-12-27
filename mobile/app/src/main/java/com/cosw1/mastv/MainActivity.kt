@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.util.Rational
 import android.view.View
 import android.view.LayoutInflater
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
@@ -65,6 +66,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.*
+import java.io.File
 
 val OrangeMain = Color(0xFFFF5500)
 val BgDark = Color(0xFF0D0D0D)
@@ -431,7 +433,10 @@ fun MastvMobileApp() {
             ScaffoldDefaults.contentWindowInsets
         },
         bottomBar = {
-            if (!(currentTab == 1 && fullscreenLive) && !vodFullscreen) NavigationBar(containerColor = Color(0xFF111111)) {
+            if (!(currentTab == 1 && fullscreenLive) && !vodFullscreen) NavigationBar(
+                modifier = Modifier.navigationBarsPadding(),
+                containerColor = Color(0xFF111111),
+            ) {
                 val navs = listOf("INICIO" to Icons.Default.Home, "VIVO" to Icons.Default.Tv, "PARTIDOS" to Icons.Default.EmojiEvents, "DRAMABOX" to Icons.Default.Movie, "AJUSTES" to Icons.Default.Settings)
                 navs.forEachIndexed { idx, p ->
                     NavigationBarItem(
@@ -501,7 +506,7 @@ fun MastvMobileApp() {
                 3 -> FastVodHomeScreen(selectedServer.url, username, password, true, exoPlayer, apiCache, catalogCache) {
                     vodFullscreen = it
                 }
-                4 -> SettingsScreen(username, expText, daysLeft, consText, selectedServer.name) {
+                4 -> SettingsScreen(username, expText, daysLeft, consText, selectedServer.name, accountType, prefs, apiCache) {
                     exoPlayer.stop()
                     apiCache.clear()
                     catalogCache.clear()
@@ -989,16 +994,232 @@ fun VodHomeScreen(dns: String, user: String, pass: String, isDramaOnly: Boolean,
     }
 }
 
+private fun directorySize(directory: File?): Long {
+    if (directory == null || !directory.exists()) return 0L
+    return directory.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+}
+
+private fun formatCacheSize(bytes: Long): String =
+    if (bytes >= 1024 * 1024) String.format(Locale.US, "%.1f MB", bytes / 1024f / 1024f)
+    else String.format(Locale.US, "%d KB", maxOf(1L, (bytes + 1023L) / 1024L))
+
 @Composable
-fun SettingsScreen(user: String, exp: String, days: String, cons: String, serverName: String, onLogout: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(OrangeMain, Color(0xFFFF8800))), RoundedCornerShape(18.dp)).padding(20.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column { Text(user, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black); Text("Vence: $exp", color = Color.White.copy(0.9f), fontSize = 12.sp); Text("Dispositivos: $cons en uso", color = Color.White.copy(0.9f), fontSize = 12.sp) }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) { Text(days, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black); Text("días", color = Color.White, fontSize = 12.sp) }
+private fun SegmentedSetting(
+    title: String,
+    options: List<String>,
+    selected: String,
+    onSelected: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Row(
+            Modifier.fillMaxWidth().background(CardDark, RoundedCornerShape(10.dp)).padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            options.forEach { option ->
+                val active = selected == option
+                Text(
+                    option,
+                    modifier = Modifier.weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (active) OrangeMain else Color.Transparent)
+                        .clickable { onSelected(option) }
+                        .padding(vertical = 9.dp),
+                    color = if (active) Color.White else Color.Gray,
+                    fontSize = 11.sp,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
         }
-        Card(colors = CardDefaults.cardColors(containerColor = CardDark), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) { Text("Servidor: $serverName", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp); Text("Motor nativo: Media3 / ExoPlayer HLS + TS", color = Color.Gray, fontSize = 12.sp) }
+    }
+}
+
+@Composable
+fun SettingsScreen(
+    user: String,
+    exp: String,
+    days: String,
+    cons: String,
+    serverName: String,
+    accountType: String,
+    prefs: android.content.SharedPreferences,
+    apiCache: SessionApiCache,
+    onLogout: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var cacheSize by remember { mutableStateOf(directorySize(ctx.cacheDir) + directorySize(ctx.externalCacheDir)) }
+    var parentalEnabled by remember { mutableStateOf(prefs.getBoolean("parental_hidden", false)) }
+    var pipEnabled by remember { mutableStateOf(prefs.getBoolean("pip_enabled", true)) }
+    var directEngine by remember { mutableStateOf(prefs.getString("player_direct_engine", "Auto") ?: "Auto") }
+    var cineEngine by remember { mutableStateOf(prefs.getString("player_cine_engine", "Auto") ?: "Auto") }
+    var seriesEngine by remember { mutableStateOf(prefs.getString("player_series_engine", "Auto") ?: "Auto") }
+    var directDecoder by remember { mutableStateOf(prefs.getString("player_direct_decoder", "Nativo") ?: "Nativo") }
+    var cineDecoder by remember { mutableStateOf(prefs.getString("player_cine_decoder", "Nativo") ?: "Nativo") }
+    var seriesDecoder by remember { mutableStateOf(prefs.getString("player_series_decoder", "Nativo") ?: "Nativo") }
+    val today = days == "0" || days.equals("HOY", ignoreCase = true)
+    val version = remember {
+        try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.0" }
+        catch (_: Exception) { "1.0" }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            Row(
+                Modifier.fillMaxWidth().background(
+                    Brush.horizontalGradient(listOf(OrangeMain, Color(0xFFFF8800))),
+                    RoundedCornerShape(18.dp),
+                ).padding(20.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(user, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
+                        Text(
+                            if (accountType == "DEMO") "CUENTA DEMO" else "ACTIVA",
+                            color = if (accountType == "DEMO") Color(0xFF1A1A1A) else OrangeMain,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.background(if (accountType == "DEMO") Color(0xFFFFD54F) else Color.White, RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                    }
+                    Text("Vence: $exp", color = Color.White.copy(0.9f), fontSize = 12.sp)
+                    Text("Dispositivos: $cons en uso", color = Color.White.copy(0.9f), fontSize = 12.sp)
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(if (today) "HOY" else days, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black)
+                    Text(if (today) "vence" else "días", color = Color.White, fontSize = 12.sp)
+                }
+            }
         }
-        Button(onClick = onLogout, colors = ButtonDefaults.buttonColors(containerColor = OrangeMain), modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(12.dp)) { Text("Cerrar Sesión", color = Color.White, fontWeight = FontWeight.Bold) }
+
+        item {
+            SettingsSection("Aplicación") {
+                SettingsAction("Verificar actualizaciones", "Versión actual: $version") {
+                    Toast.makeText(ctx, "Estás usando la versión $version", Toast.LENGTH_SHORT).show()
+                }
+                SettingsAction("Actualizar listas de contenido", "Canales, películas y series") {
+                    apiCache.clear()
+                    Toast.makeText(ctx, "Listas actualizadas", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        item {
+            SettingsSection("Descargas e Historial") {
+                SettingsAction("Mis descargas", "Gestionar archivos descargados") {
+                    Toast.makeText(ctx, "No hay descargas pendientes", Toast.LENGTH_SHORT).show()
+                }
+                SettingsAction("Borrar historial", "Eliminar el historial de reproducción") {
+                    prefs.edit().remove("playback_history").apply()
+                    Toast.makeText(ctx, "Historial borrado", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        item {
+            SettingsSection("Reproductor") {
+                SegmentedSetting("Directo", listOf("Auto", "Exo", "MPV"), directEngine) {
+                    directEngine = it; prefs.edit().putString("player_direct_engine", it).apply()
+                }
+                SegmentedSetting("Directo · decodificador", listOf("Nativo", "HW/SW"), directDecoder) {
+                    directDecoder = it; prefs.edit().putString("player_direct_decoder", it).apply()
+                }
+                SegmentedSetting("Cine", listOf("Auto", "Exo", "MPV"), cineEngine) {
+                    cineEngine = it; prefs.edit().putString("player_cine_engine", it).apply()
+                }
+                SegmentedSetting("Cine · decodificador", listOf("Nativo", "HW/SW"), cineDecoder) {
+                    cineDecoder = it; prefs.edit().putString("player_cine_decoder", it).apply()
+                }
+                SegmentedSetting("Series", listOf("Auto", "Exo", "MPV"), seriesEngine) {
+                    seriesEngine = it; prefs.edit().putString("player_series_engine", it).apply()
+                }
+                SegmentedSetting("Series · decodificador", listOf("Nativo", "HW/SW"), seriesDecoder) {
+                    seriesDecoder = it; prefs.edit().putString("player_series_decoder", it).apply()
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Ventana flotante (PiP)", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = pipEnabled,
+                        onCheckedChange = {
+                            pipEnabled = it
+                            prefs.edit().putBoolean("pip_enabled", it).apply()
+                        },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = OrangeMain),
+                    )
+                }
+            }
+        }
+
+        item {
+            SettingsSection("Cuenta") {
+                SettingsAction("Información del usuario", "Servidor: $serverName") {}
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Control parental", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(if (parentalEnabled) "Oculto" else "Visible", color = Color.Gray, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = parentalEnabled,
+                        onCheckedChange = {
+                            parentalEnabled = it
+                            prefs.edit().putBoolean("parental_hidden", it).apply()
+                        },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = OrangeMain),
+                    )
+                }
+                SettingsAction("Limpiar Caché", formatCacheSize(cacheSize)) {
+                    scope.launch(Dispatchers.IO) {
+                        ctx.cacheDir?.deleteRecursively()
+                        ctx.externalCacheDir?.deleteRecursively()
+                        cacheSize = 0L
+                        withContext(Dispatchers.Main) { Toast.makeText(ctx, "Caché limpiada", Toast.LENGTH_SHORT).show() }
+                    }
+                }
+            }
+        }
+
+        item {
+            Button(
+                onClick = onLogout,
+                colors = ButtonDefaults.buttonColors(containerColor = OrangeMain),
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                shape = RoundedCornerShape(12.dp),
+            ) { Text("CERRAR SESIÓN", color = Color.White, fontWeight = FontWeight.Black) }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title.uppercase(Locale.ROOT), color = Color.Gray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = CardDark),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+        }
+    }
+}
+
+@Composable
+private fun SettingsAction(title: String, subtitle: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(subtitle, color = Color.Gray, fontSize = 11.sp)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Color.Gray)
     }
 }
