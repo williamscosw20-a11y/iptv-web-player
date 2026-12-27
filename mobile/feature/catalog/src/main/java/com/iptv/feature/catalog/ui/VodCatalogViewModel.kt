@@ -279,7 +279,8 @@ class VodCatalogViewModel @Inject constructor(
         if (source == null) return flowOf(emptyList())
         val kind = kind.storageValue
         // Con idioma seleccionado los carruseles se limitan a ese idioma.
-        val visibleCats = if (lang == null) cats else cats.filter { it.language == lang }
+        val visibleCats = cats.filterNot { isRecommendationExcluded(it.name) }
+            .let { filtered -> if (lang == null) filtered else filtered.filter { it.language == lang } }
         val continueWatching =
             playbackHistoryDao.observeContinueWatching(source.id, kind, CONTINUE_ROW_LIMIT)
         val favorites = channelDao.observeTopFavorites(source.id, kind, FAVORITES_ROW_LIMIT)
@@ -290,7 +291,8 @@ class VodCatalogViewModel @Inject constructor(
                 channelDao.observeTopByLanguage(source.id, kind, lang, ROW_LIMIT)
             }
             top.map { items ->
-                if (items.isEmpty()) emptyList() else listOf(BrowseRow.All.of(items))
+                val recommended = items.filterNot { isRecommendationExcluded(it.name) }
+                if (recommended.isEmpty()) emptyList() else listOf(BrowseRow.All.of(recommended))
             }
         } else {
             // Se limitan los carruseles: un Flow por categoría con cientos de
@@ -304,7 +306,8 @@ class VodCatalogViewModel @Inject constructor(
             }
             combine(
                 combine(perCategory) { it.toList() },
-                channelDao.observeUncategorized(source.id, kind, ROW_LIMIT),
+                channelDao.observeUncategorized(source.id, kind, ROW_LIMIT)
+                    .map { items -> items.filterNot { isRecommendationExcluded(it.name) } },
             ) { pairs, uncategorized ->
                 buildList {
                     pairs.forEach { (category, items) ->
@@ -467,8 +470,20 @@ class VodCatalogViewModel @Inject constructor(
         }
     }
 
+    fun openAll() {
+        _uiState.update { it.copy(query = "", grid = Grid.All) }
+    }
+
     fun closeGrid() {
         _uiState.update { it.copy(grid = null) }
+    }
+
+    private fun isRecommendationExcluded(value: String): Boolean {
+        val normalized = value.lowercase()
+            .replace('á', 'a').replace('é', 'e').replace('í', 'i')
+            .replace('ó', 'o').replace('ú', 'u').replace('ü', 'u')
+        return listOf("karaoke", "videos musicales", "video musical", "concierto", "audiolibro", "adultos")
+            .any(normalized::contains)
     }
 
     // Estado optimista de favoritos: la estrella responde al instante y el

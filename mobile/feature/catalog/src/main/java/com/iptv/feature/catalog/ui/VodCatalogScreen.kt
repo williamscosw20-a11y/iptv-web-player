@@ -17,13 +17,21 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -31,10 +39,13 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Dialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -44,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,7 +66,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -69,6 +83,8 @@ import com.iptv.core.storage.entity.CategoryEntity
 import com.iptv.core.storage.entity.ChannelEntity
 import com.iptv.core.storage.entity.DownloadEntity
 import com.iptv.feature.catalog.R
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 /**
  * Películas y Series: descubrimiento por carruseles con destacado, fila de
@@ -98,6 +114,7 @@ fun VodCatalogScreen(
     val content = viewModel.paging.collectAsLazyPagingItems()
     var showLanguagePicker by remember { mutableStateOf(false) }
     var showCategoryPicker by remember { mutableStateOf(false) }
+    var categoryQuery by remember { mutableStateOf("") }
     // Borrar una descarga es destructivo: todos los puntos (menú del póster,
     // papelera de la lista, parrilla) piden confirmación antes de llamar al VM.
     var pendingDelete by remember { mutableStateOf<DownloadEntity?>(null) }
@@ -129,6 +146,7 @@ fun VodCatalogScreen(
     // "Ver todo" y búsqueda activa son estados internos de la pantalla:
     // Atrás limpia la búsqueda o vuelve a los carruseles en lugar de salir.
     // Una pestaña oculta (keep alive) no debe capturar el gesto.
+    BackHandler(enabled = active && showCategoryPicker) { showCategoryPicker = false }
     BackHandler(enabled = active && state.query.isNotBlank()) { viewModel.onQueryChange("") }
     BackHandler(enabled = active && state.grid != null && state.query.isBlank()) {
         viewModel.closeGrid()
@@ -216,11 +234,22 @@ fun VodCatalogScreen(
             )
         }
         if (showCategoryPicker) {
-            CategoryPickerDialog(
+            CategoryDrawer(
+                kind = kind,
                 categories = categories,
-                selected = null,
-                onSelect = { categoryId ->
-                    categories.firstOrNull { it.id == categoryId }?.let(viewModel::openCategory)
+                query = categoryQuery,
+                selected = (state.grid as? VodCatalogViewModel.Grid.Category)?.id,
+                allSelected = state.grid is VodCatalogViewModel.Grid.All,
+                onQueryChange = { categoryQuery = it },
+                onSelectCategory = {
+                    showCategoryPicker = false
+                    categoryQuery = ""
+                    viewModel.openCategory(it)
+                },
+                onSelectAll = {
+                    showCategoryPicker = false
+                    categoryQuery = ""
+                    viewModel.openAll()
                 },
                 onDismiss = { showCategoryPicker = false },
             )
@@ -328,24 +357,18 @@ private fun BrowseMode(
                 // "Seguir viendo" y "Descargados" contienen episodios/películas
                 // reproducibles sin ficha: si el héroe los tomaba, en Series
                 // abría la ficha de un episodio (kind=VOD) y fallaba la carga.
-                val featured = rows.firstNotNullOfOrNull { row ->
+                val featured = rows.flatMap { row ->
                     when (row) {
-                        is VodCatalogViewModel.BrowseRow.ContinueWatching,
-                        is VodCatalogViewModel.BrowseRow.Downloads -> null
-                        else -> {
-                            val categoryName = when (row) {
-                                is VodCatalogViewModel.BrowseRow.Category -> row.name
-                                else -> ""
-                            }
-                            row.items.firstOrNull {
-                                !isHeroExcluded(categoryName, it.channel.name)
-                            }?.channel
-                        }
+                        is VodCatalogViewModel.BrowseRow.Category ->
+                            row.items.filterNot { isHeroExcluded(row.name, it.channel.name) }.map { it.channel }
+                        is VodCatalogViewModel.BrowseRow.All ->
+                            row.items.filterNot { isHeroExcluded("", it.channel.name) }.map { it.channel }
+                        else -> emptyList()
                     }
-                }
-                if (featured != null) {
+                }.distinctBy { it.id }.take(5)
+                if (featured.isNotEmpty()) {
                     item(key = "featured") {
-                        FeaturedHero(featured.withFav(favOverride), onItemClick, onToggleFavorite)
+                        FeaturedHero(featured.map { it.withFav(favOverride) }, onItemClick, onToggleFavorite)
                     }
                 }
                 items(rows, key = { rowKey(it) }) { row ->
@@ -386,77 +409,190 @@ private fun isHeroExcluded(categoryName: String, itemName: String): Boolean {
         .replace('ó', 'o').replace('ú', 'u').replace('ü', 'u')
     return listOf(
         "karaoke",
-        "karaokes",
-        "music video",
-        "musica",
-        "musical",
+        "videos musicales",
         "video musical",
+        "concierto",
+        "audiolibro",
+        "adultos",
     ).any(text::contains)
 }
 
 @Composable
+private fun CategoryDrawer(
+    kind: ContentKind,
+    categories: List<CategoryEntity>,
+    query: String,
+    selected: Long?,
+    allSelected: Boolean,
+    onQueryChange: (String) -> Unit,
+    onSelectCategory: (CategoryEntity) -> Unit,
+    onSelectAll: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f))
+            .clickable(onClick = onDismiss),
+    ) {
+        Column(
+            Modifier.align(Alignment.CenterEnd).fillMaxHeight().widthIn(max = 420.dp)
+                .fillMaxWidth(0.9f).background(CinemaBlack).clickable(onClick = {}).padding(20.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (kind == ContentKind.MOVIES) "Categorías de Películas" else "Categorías de Series",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Filled.Close, contentDescription = "Cerrar categorías", tint = Color.White)
+                }
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                placeholder = {
+                    Text(if (kind == ContentKind.MOVIES) "Buscar Películas..." else "Buscar Series...")
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Carmine,
+                    cursorColor = Carmine,
+                ),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            )
+            CategoryChoice(
+                title = if (kind == ContentKind.MOVIES) "Todas las Películas" else "Todas las Series",
+                selected = allSelected,
+                onClick = onSelectAll,
+            )
+            Spacer(Modifier.height(8.dp))
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(categories.filter { it.name.contains(query.trim(), ignoreCase = true) }, key = { it.id }) {
+                    CategoryChoice(it.name, it.id == selected) { onSelectCategory(it) }
+                }
+            }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryChoice(title: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+            .background(if (selected) GraphiteLight else Color.Transparent)
+            .tvFocusAffordance(shape = RoundedCornerShape(10.dp), focusedScale = 1.02f)
+            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.Apps, contentDescription = null, tint = Carmine, modifier = Modifier.size(20.dp))
+        Text(title, color = Color.White, modifier = Modifier.weight(1f).padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (selected) Icon(Icons.Filled.Check, contentDescription = "Seleccionada", tint = Carmine)
+    }
+}
+
+@Composable
 private fun FeaturedHero(
-    item: ChannelEntity,
+    items: List<ChannelEntity>,
     onClick: (Long) -> Unit,
     onToggleFavorite: (ChannelEntity) -> Unit,
 ) {
+    val pagerState = rememberPagerState(pageCount = { items.size })
+    LaunchedEffect(pagerState, items.size) {
+        if (items.size < 2) return@LaunchedEffect
+        snapshotFlow { pagerState.isScrollInProgress }.collectLatest { scrolling ->
+            if (!scrolling) {
+                delay(4_000)
+                if (!pagerState.isScrollInProgress) {
+                    pagerState.animateScrollToPage((pagerState.currentPage + 1) % items.size)
+                }
+            }
+        }
+    }
     Box(
         Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
             .fillMaxWidth()
             .height(220.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(GraphiteLight)
-            .clickable { onClick(item.id) },
+            .background(GraphiteLight),
     ) {
-        IptvAsyncImage(
-            model = item.logoUrl,
-            contentDescription = item.name,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f), Color.Black.copy(alpha = 0.9f)),
-                ),
-            ),
-        )
-        IconButton(
-            onClick = { onToggleFavorite(item) },
-            modifier = Modifier.align(Alignment.TopEnd).size(48.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Star,
-                contentDescription = stringResource(R.string.catalog_cd_favorite),
-                tint = if (item.isFavorite) Carmine else Color.White.copy(alpha = 0.82f),
-            )
-        }
-        Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
-            Text(
-                text = stringResource(R.string.catalog_featured),
-                color = Carmine,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = item.name,
-                color = Color.White,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.ExtraBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(10.dp))
-            Button(
-                onClick = { onClick(item.id) },
-                colors = ButtonDefaults.buttonColors(containerColor = Carmine, contentColor = Color.White),
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
-            ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.catalog_play), fontWeight = FontWeight.Bold)
+        HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+            val item = items[page]
+            Box(Modifier.fillMaxSize().clickable { onClick(item.id) }) {
+                IptvAsyncImage(
+                    model = item.logoUrl,
+                    contentDescription = item.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f), Color.Black.copy(alpha = 0.9f)),
+                        ),
+                    ),
+                )
+                IconButton(
+                    onClick = { onToggleFavorite(item) },
+                    modifier = Modifier.align(Alignment.TopEnd).size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Star,
+                        contentDescription = stringResource(R.string.catalog_cd_favorite),
+                        tint = if (item.isFavorite) Carmine else Color.White.copy(alpha = 0.82f),
+                    )
+                }
+                Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
+                    Text(
+                        text = stringResource(R.string.catalog_featured),
+                        color = Carmine,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = item.name,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { onClick(item.id) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Carmine, contentColor = Color.White),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.catalog_play), fontWeight = FontWeight.Bold)
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        repeat(items.size) { index ->
+                            Box(
+                                Modifier.padding(horizontal = 3.dp)
+                                    .size(if (index == pagerState.currentPage) 8.dp else 6.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        if (index == pagerState.currentPage) Carmine
+                                        else Color.White.copy(alpha = 0.45f),
+                                    ),
+                            )
+                        }
+                    }
+                }
             }
         }
     }

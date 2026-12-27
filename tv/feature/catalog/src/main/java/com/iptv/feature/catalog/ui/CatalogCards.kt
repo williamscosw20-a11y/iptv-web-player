@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -65,6 +67,7 @@ import com.iptv.core.designsystem.tv.tvFocusAffordance
 import com.iptv.core.storage.entity.ChannelEntity
 import com.iptv.core.storage.entity.DownloadEntity
 import com.iptv.core.storage.entity.DownloadStatus
+import com.iptv.core.storage.entity.Kinds
 import com.iptv.feature.catalog.R
 
 @Composable
@@ -78,6 +81,7 @@ internal fun PosterCard(
     onLongClick: (() -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
+    var posterLoaded by remember(item.id, item.logoUrl) { mutableStateOf(false) }
     Card(
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = Graphite),
@@ -96,14 +100,23 @@ internal fun PosterCard(
             },
         ),
     ) {
-        Box(Modifier.fillMaxSize().background(GraphiteLight)) {
+        Box(Modifier.fillMaxSize().background(Color(0xFF1C1C1C))) {
             IptvAsyncImage(
                 model = item.logoUrl,
                 contentDescription = item.name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
                 fadeIn = false,
+                onSuccess = { posterLoaded = true },
             )
+            if (!posterLoaded) {
+                Icon(
+                    imageVector = if (item.kind == Kinds.SERIES) Icons.Filled.Movie else Icons.Filled.Image,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.55f),
+                    modifier = Modifier.align(Alignment.Center).size(40.dp),
+                )
+            }
             // Scrim sólo bajo el texto: el gradiente a altura completa era
             // overdraw doble por tarjeta en cada frame de scroll.
             Box(

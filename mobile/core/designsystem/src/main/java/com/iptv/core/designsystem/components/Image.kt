@@ -39,6 +39,7 @@ fun IptvAsyncImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Fit,
     onError: (() -> Unit)? = null,
+    onSuccess: (() -> Unit)? = null,
     fadeIn: Boolean = true,
     animated: Boolean = false,
 ) {
@@ -58,6 +59,7 @@ fun IptvAsyncImage(
         error = placeholder,
         fallback = placeholder,
         onError = onError?.let { cb -> { cb() } },
+        onSuccess = onSuccess?.let { cb -> { cb() } },
         modifier = modifier,
     )
 }

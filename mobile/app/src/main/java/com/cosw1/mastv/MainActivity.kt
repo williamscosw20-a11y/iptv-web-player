@@ -1,12 +1,14 @@
 package com.cosw1.mastv
 
 import android.app.Activity
+import android.app.DownloadManager
 import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
+import android.os.StatFs
 import android.os.Bundle
 import android.util.Rational
 import android.view.View
@@ -1004,6 +1006,28 @@ private fun formatCacheSize(bytes: Long): String =
     if (bytes >= 1024 * 1024) String.format(Locale.US, "%.1f MB", bytes / 1024f / 1024f)
     else String.format(Locale.US, "%d KB", maxOf(1L, (bytes + 1023L) / 1024L))
 
+private fun formatDownloadSize(bytes: Long): String {
+    val safeBytes = bytes.coerceAtLeast(0L)
+    return if (safeBytes >= 1024 * 1024) {
+        String.format(Locale.US, "%.1f MB", safeBytes / 1024f / 1024f)
+    } else {
+        String.format(Locale.US, "%d KB", (safeBytes + 1023L) / 1024L)
+    }
+}
+
+private fun queryDownloadRows(context: Context): List<Pair<String, Long>> {
+    val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+    return manager.query(DownloadManager.Query()).use { cursor ->
+        buildList {
+            val titleColumn = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE)
+            val downloadedColumn = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+            while (cursor.moveToNext()) {
+                add(cursor.getString(titleColumn).orEmpty() to cursor.getLong(downloadedColumn))
+            }
+        }
+    }
+}
+
 @Composable
 private fun SegmentedSetting(
     title: String,
@@ -1059,6 +1083,9 @@ fun SettingsScreen(
     var directDecoder by remember { mutableStateOf(prefs.getString("player_direct_decoder", "Nativo") ?: "Nativo") }
     var cineDecoder by remember { mutableStateOf(prefs.getString("player_cine_decoder", "Nativo") ?: "Nativo") }
     var seriesDecoder by remember { mutableStateOf(prefs.getString("player_series_decoder", "Nativo") ?: "Nativo") }
+    var downloadsWifiOnly by remember { mutableStateOf(prefs.getBoolean("downloads_wifi_only", true)) }
+    var showDownloads by remember { mutableStateOf(false) }
+    var downloadRows by remember { mutableStateOf(emptyList<Pair<String, Long>>()) }
     val today = days == "0" || days.equals("HOY", ignoreCase = true)
     val version = remember {
         try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.0" }
@@ -1115,7 +1142,22 @@ fun SettingsScreen(
         item {
             SettingsSection("Descargas e Historial") {
                 SettingsAction("Mis descargas", "Gestionar archivos descargados") {
-                    Toast.makeText(ctx, "No hay descargas pendientes", Toast.LENGTH_SHORT).show()
+                    downloadRows = queryDownloadRows(ctx)
+                    showDownloads = true
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Descargar solo con WiFi", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("Con datos móviles, la descarga espera al WiFi", color = Color.Gray, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = downloadsWifiOnly,
+                        onCheckedChange = {
+                            downloadsWifiOnly = it
+                            prefs.edit().putBoolean("downloads_wifi_only", it).apply()
+                        },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = OrangeMain),
+                    )
                 }
                 SettingsAction("Borrar historial", "Eliminar el historial de reproducción") {
                     prefs.edit().remove("playback_history").apply()
@@ -1194,6 +1236,53 @@ fun SettingsScreen(
                 shape = RoundedCornerShape(12.dp),
             ) { Text("CERRAR SESIÓN", color = Color.White, fontWeight = FontWeight.Black) }
         }
+    }
+    if (showDownloads) {
+        val usedBytes = downloadRows.sumOf { it.second.coerceAtLeast(0L) }
+        val freeBytes = StatFs(ctx.filesDir.path).availableBytes
+        AlertDialog(
+            onDismissRequest = { showDownloads = false },
+            title = { Text("Mis descargas") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "Descargas: ${formatDownloadSize(usedBytes)} · Libre: ${String.format(Locale.US, "%.1f GB", freeBytes / 1024.0 / 1024.0 / 1024.0)}",
+                        color = Color.Gray,
+                        fontSize = 12.sp,
+                    )
+                    if (downloadRows.isEmpty()) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(Modifier.size(56.dp).background(CardDark, CircleShape), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Download, contentDescription = null, tint = OrangeMain)
+                            }
+                            Text(
+                                "Todavía no descargaste nada. En una película toca 'Descargar', o la flecha al lado de cada capítulo.",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                            )
+                        }
+                    } else {
+                        LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(downloadRows) { (title, bytes) ->
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Download, contentDescription = null, tint = OrangeMain)
+                                    Text(title, color = Color.White, modifier = Modifier.weight(1f).padding(horizontal = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(formatDownloadSize(bytes), color = Color.Gray, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDownloads = false }) { Text("Cerrar", color = OrangeMain) }
+            },
+            containerColor = CardDark,
+        )
     }
 }
 

@@ -1,5 +1,6 @@
 let session = { server: 'srv1', dns: '', username: '', password: '', info: {} };
 let homeType = 'vod', homeItems = [], liveChannels = [], dramaItems = [], hls = null, heroIdx = 0;
+let selectedHomeCategoryId = null, heroSlides = [], heroPointerStart = null, heroPaused = false;
 
 const tabCache = {
     vodCategories: null,
@@ -195,7 +196,9 @@ document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !document.getElementById("media-modal").classList.contains("hidden")) {
         closeMediaModal();
     }
+    if (event.key === "Escape") document.getElementById("downloads-view").classList.add("hidden");
 });
+document.getElementById("downloads-close").onclick = () => document.getElementById("downloads-view").classList.add("hidden");
 
 function switchTab(tab) {
     ['inicio','vivo','partidos','dramabox','ajustes'].forEach(t => {
@@ -212,6 +215,7 @@ function switchTab(tab) {
 let heroTimer = null;
 async function switchHomeSub(type) {
     homeType = type;
+    selectedHomeCategoryId = null;
     document.getElementById("sub-vod").className = type === "vod" ? "pb-1.5 border-b-2 border-[#ff5e00] text-white" : "pb-1.5 border-b-2 border-transparent text-zinc-400";
     document.getElementById("sub-series").className = type === "series" ? "pb-1.5 border-b-2 border-[#ff5e00] text-white" : "pb-1.5 border-b-2 border-transparent text-zinc-400";
     document.getElementById("home-grid-title").innerHTML = `<span class="text-[#ff5e00] mr-1">🔥</span> ${type === "vod" ? "HOY RECOMIENDA" : "SERIES DESTACADAS"}`;
@@ -247,6 +251,12 @@ function openCategoryDrawer() {
     const search = document.getElementById("category-drawer-search");
     search.value = "";
     const cats = tabCache[homeType === "vod" ? "vodCategories" : "seriesCategories"] || [];
+    document.getElementById("category-drawer-title").textContent =
+        homeType === "vod" ? "Categorías de Películas" : "Categorías de Series";
+    search.placeholder = homeType === "vod" ? "Buscar Películas..." : "Buscar Series...";
+    document.getElementById("category-all-label").textContent =
+        homeType === "vod" ? "Todas las Películas" : "Todas las Series";
+    document.getElementById("category-all-check").classList.toggle("hidden", selectedHomeCategoryId !== null);
 
     const renderCategories = () => {
         const query = normalizePlatformText(search.value);
@@ -257,9 +267,11 @@ function openCategoryDrawer() {
         }).forEach(category => {
             const button = document.createElement("button");
             button.type = "button";
-            button.className = "w-full rounded-xl border border-zinc-800 bg-[#1a1a1a] px-3 py-3 text-left text-xs font-semibold hover:border-[#ff5e00] transition";
-            button.textContent = category.category_name;
+            button.className = "w-full rounded-xl border border-zinc-800 bg-[#1a1a1a] px-3 py-3 text-left text-xs font-semibold hover:border-[#ff5e00] transition flex items-center gap-3";
+            button.innerHTML = `<i class="fa-solid fa-folder-open text-[#ff5500]" aria-hidden="true"></i><span class="flex-1 truncate"></span><i class="fa-solid fa-check text-[#ff5500] ${String(category.category_id) === String(selectedHomeCategoryId) ? "" : "hidden"}" aria-hidden="true"></i>`;
+            button.querySelector("span").textContent = category.category_name;
             button.onclick = () => {
+                selectedHomeCategoryId = category.category_id;
                 closeCategoryDrawer();
                 loadHomeItems(category.category_id);
                 document.getElementById("home-grid-title").innerHTML =
@@ -283,7 +295,7 @@ function closeCategoryDrawer() {
 
 async function loadAllHomeItems() {
     const items = await callApi({ action: homeType === "vod" ? "get_vod_streams" : "get_series" });
-    homeItems = Array.isArray(items) ? items : [];
+    homeItems = (Array.isArray(items) ? items : []).filter(item => !isExcludedHeroItem(item));
     document.getElementById("home-grid-title").innerHTML =
         `<i class="fa-solid fa-fire text-[#ff5e00] mr-1"></i>${homeType === "vod" ? "Todos los estrenos" : "Todas las series"}`;
     startHeroCarousel(homeItems.slice(0, 5));
@@ -294,6 +306,8 @@ document.getElementById("home-filter-btn").onclick = openCategoryDrawer;
 document.getElementById("category-drawer-close").onclick = closeCategoryDrawer;
 document.getElementById("category-drawer-backdrop").onclick = closeCategoryDrawer;
 document.getElementById("category-all").onclick = () => {
+    selectedHomeCategoryId = null;
+    document.getElementById("category-all-check").classList.remove("hidden");
     closeCategoryDrawer();
     loadAllHomeItems();
 };
@@ -341,7 +355,7 @@ async function loadPlatformItems(platform) {
 
     const unique = new Map();
     items.forEach(item => unique.set(homeType === "vod" ? item.stream_id : item.series_id, item));
-    homeItems = [...unique.values()];
+    homeItems = [...unique.values()].filter(item => !isExcludedHeroItem(item));
     document.getElementById("home-grid-title").innerHTML =
         `<span class="text-[#ff5e00] mr-1">🔥</span> ${platform.name}`;
     startHeroCarousel(homeItems.slice(0, 5));
@@ -355,46 +369,110 @@ async function loadHomeItems(catId) {
 }
 
 function isExcludedHeroItem(item) {
-    const text = normalizePlatformText(`${item?.name || ""} ${item?.category_name || ""}`);
-    return /\b(karaoke|karaokes|karaoke version|music videos|musica|musical|video musical)\b/.test(text);
+    const category = (tabCache[homeType === "vod" ? "vodCategories" : "seriesCategories"] || [])
+        .find(entry => String(entry.category_id) === String(item?.category_id));
+    const text = normalizePlatformText(`${item?.name || ""} ${item?.category_name || ""} ${category?.category_name || ""}`);
+    return /\b(karaoke|videos? musicales?|conciertos?|audiolibros?|adultos)\b/.test(text);
 }
 
 function startHeroCarousel(slides) {
-    if (heroTimer) clearInterval(heroTimer);
+    if (heroTimer) clearTimeout(heroTimer);
     slides = slides.filter(item => !isExcludedHeroItem(item));
+    heroSlides = slides;
+    heroIdx = 0;
     if (!slides.length) return;
-    let idx = 0;
-    const renderSlide = (i) => {
-        const it = slides[i];
-        document.getElementById("hero-title").textContent = it.name;
-        document.getElementById("hero-img").src = it.stream_icon || it.cover || "";
-        const rawYear = it.year || it.releaseDate || it.released || it.added || "";
-        const year = String(rawYear).slice(0, 4);
-        document.getElementById("hero-year").textContent = /^\d{4}$/.test(year) ? year : "Estreno";
-        document.getElementById("hero-play-btn").onclick = () => homeType === "vod" ? openMovieDetail(it) : openSeries(it);
-        const dots = document.getElementById("hero-dots");
-        dots.innerHTML = slides.map((_, d) => `<span class="h-1.5 rounded-full transition-all ${d === i ? "w-4 bg-[#ff5e00]" : "w-1.5 bg-white/40"}"></span>`).join("");
-    };
-    renderSlide(0);
-    heroTimer = setInterval(() => { idx = (idx + 1) % slides.length; renderSlide(idx); }, 4500);
+    renderHeroSlide(heroIdx);
+    scheduleHeroAdvance();
+}
+
+function renderHeroSlide(index) {
+    if (!heroSlides.length) return;
+    heroIdx = (index + heroSlides.length) % heroSlides.length;
+    const item = heroSlides[heroIdx];
+    document.getElementById("hero-title").textContent = item.name;
+    document.getElementById("hero-img").src = item.stream_icon || item.cover || "";
+    const rawYear = item.year || item.releaseDate || item.released || item.added || "";
+    const year = String(rawYear).slice(0, 4);
+    document.getElementById("hero-year").textContent = /^\d{4}$/.test(year) ? year : "Estreno";
+    document.getElementById("hero-play-btn").onclick = () => homeType === "vod" ? openMovieDetail(item) : openSeries(item);
+    const dots = document.getElementById("hero-dots");
+    dots.innerHTML = heroSlides.map((_, dot) =>
+        `<button type="button" aria-label="Mostrar destacado ${dot + 1}" class="h-1.5 rounded-full transition-all ${dot === heroIdx ? "w-4 bg-[#ff5500]" : "w-1.5 bg-white/40"}"></button>`,
+    ).join("");
+    [...dots.children].forEach((button, dot) => {
+        button.onclick = () => { renderHeroSlide(dot); scheduleHeroAdvance(); };
+    });
+}
+
+function scheduleHeroAdvance() {
+    if (heroTimer) clearTimeout(heroTimer);
+    if (heroSlides.length < 2 || heroPaused) return;
+    heroTimer = setTimeout(() => {
+        renderHeroSlide(heroIdx + 1);
+        scheduleHeroAdvance();
+    }, 4000);
 }
 function renderPosterGrid(list, gridId, mode) {
     const g = document.getElementById(gridId); g.innerHTML = '';
+    const favorites = getWebFavorites();
     list.forEach(it => {
+        const id = mode === 'vod' ? it.stream_id : it.series_id;
+        const favoriteKey = `${mode}:${id}`;
+        const isFavorite = favorites.some(saved => saved.key === favoriteKey);
         const d = document.createElement('div');
-        d.className = 'bg-[#141414] rounded-xl overflow-hidden cursor-pointer border border-zinc-800 hover:border-[#ff5e00] transition';
-        d.innerHTML = `<div class="poster-placeholder relative aspect-[2/3] flex items-center justify-center overflow-hidden">
-            <i class="fa-solid fa-clapperboard text-xl opacity-70" aria-hidden="true"></i>
+        d.className = 'bg-[#141414] rounded-xl overflow-hidden cursor-pointer border border-zinc-800 hover:border-[#ff5500] transition';
+        d.innerHTML = `<div class="poster-placeholder relative aspect-[2/3] flex items-center justify-center overflow-hidden bg-[#1c1c1c]">
+            <i class="fa-solid ${mode === 'series' ? 'fa-clapperboard' : 'fa-image'} text-xl opacity-70" aria-hidden="true"></i>
             <img alt="" class="absolute inset-0 w-full h-full object-cover opacity-0 transition-opacity duration-300">
+            <button type="button" aria-label="${isFavorite ? 'Quitar de Mi Lista' : 'Guardar en Mi Lista'}" class="absolute right-1.5 top-1.5 z-10 rounded-full bg-black/70 p-2 text-[#ff5500]">
+              <i class="fa-solid fa-heart ${isFavorite ? '' : 'opacity-70'}" aria-hidden="true"></i>
+            </button>
         </div><p class="p-1.5 text-[11px] font-semibold truncate">${escapeHtml(it.name || '')}</p>`;
         const img = d.querySelector('img');
         img.src = it.stream_icon || it.cover || '';
         img.onload = () => { img.classList.remove('opacity-0'); };
         img.onerror = () => { img.remove(); };
+        d.querySelector('button').onclick = event => {
+            event.stopPropagation();
+            toggleWebFavorite(it, mode);
+            renderPosterGrid(list, gridId, mode);
+        };
         d.onclick = () => mode === 'vod' ? openMovieDetail(it) : openSeries(it);
         g.appendChild(d);
     });
 }
+
+function getWebFavorites() {
+    try { return JSON.parse(localStorage.getItem('iptv_favorites') || '[]'); }
+    catch { return []; }
+}
+
+function toggleWebFavorite(item, mode) {
+    const id = mode === 'vod' ? item.stream_id : item.series_id;
+    const key = `${mode}:${id}`;
+    const favorites = getWebFavorites().filter(saved => saved.key !== key);
+    if (!getWebFavorites().some(saved => saved.key === key)) favorites.push({ key, mode, item });
+    localStorage.setItem('iptv_favorites', JSON.stringify(favorites));
+}
+
+document.getElementById("hero-banner").addEventListener("pointerdown", event => {
+    heroPointerStart = event.clientX;
+    heroPaused = true;
+    if (heroTimer) clearTimeout(heroTimer);
+});
+document.getElementById("hero-banner").addEventListener("pointerup", event => {
+    if (heroPointerStart !== null && Math.abs(event.clientX - heroPointerStart) > 35 && heroSlides.length > 1) {
+        renderHeroSlide(heroIdx + (event.clientX < heroPointerStart ? 1 : -1));
+    }
+    heroPointerStart = null;
+    heroPaused = false;
+    scheduleHeroAdvance();
+});
+document.getElementById("hero-banner").addEventListener("pointercancel", () => {
+    heroPointerStart = null;
+    heroPaused = false;
+    scheduleHeroAdvance();
+});
 
 document.getElementById('home-search').oninput = (e) => {
     const q = e.target.value.toLowerCase();
@@ -1022,7 +1100,39 @@ function clearPlaybackHistory() {
 }
 
 function showDownloads() {
-    alert('No hay descargas disponibles en este navegador');
+    const view = document.getElementById("downloads-view");
+    const content = document.getElementById("downloads-content");
+    const favorites = getWebFavorites();
+    content.innerHTML = "";
+    if (!favorites.length) {
+        content.innerHTML = `<div class="mx-auto flex max-w-md flex-col items-center py-16 text-center">
+          <div class="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#1c1c1c] text-[#ff5500]"><i class="fa-solid fa-download text-2xl"></i></div>
+          <p class="font-bold text-white">Tu lista está vacía</p>
+          <p class="mt-2 text-sm text-zinc-400">Guarda películas o series con el corazón para tenerlas en tu lista de favoritos offline.</p>
+        </div>`;
+    } else {
+        const grid = document.createElement("div");
+        grid.id = "downloads-grid";
+        grid.className = "grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-6";
+        content.appendChild(grid);
+        renderPosterGrid(favorites.map(saved => saved.item), "downloads-grid", favorites[0].mode);
+        if (favorites.some(saved => saved.mode !== favorites[0].mode)) {
+            content.innerHTML = "";
+            for (const mode of ["vod", "series"]) {
+                const list = favorites.filter(saved => saved.mode === mode);
+                if (!list.length) continue;
+                const heading = document.createElement("h3");
+                heading.className = "mb-2 mt-4 text-xs font-bold uppercase text-zinc-400";
+                heading.textContent = mode === "vod" ? "Películas" : "Series";
+                const sectionGrid = document.createElement("div");
+                sectionGrid.id = `favorites-${mode}-grid`;
+                sectionGrid.className = "grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-6";
+                content.append(heading, sectionGrid);
+                renderPosterGrid(list.map(saved => saved.item), sectionGrid.id, mode);
+            }
+        }
+    }
+    view.classList.remove("hidden");
 }
 
 function checkForUpdates() {
