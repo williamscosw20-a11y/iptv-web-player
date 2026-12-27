@@ -433,6 +433,8 @@ fun SettingsScreen(
     if (showDownloads) {
         DownloadsDialog(
             items = downloadsUi.items,
+            usedBytes = downloadsUi.usedBytes,
+            freeBytes = downloadsUi.freeBytes,
             onDelete = settingsViewModel::requestDownloadDelete,
             onDeleteAll = {
                 showDownloads = false

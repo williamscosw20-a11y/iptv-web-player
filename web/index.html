@@ -86,7 +86,10 @@ nav.fixed.bottom-0>button>span{display:block;width:100%;overflow:hidden;white-sp
           <i class="fa-solid fa-magnifying-glass absolute left-3 top-3 text-zinc-500 text-xs"></i>
           <input type="text" id="category-drawer-search" placeholder="Buscar carpeta..." class="w-full rounded-xl border border-zinc-800 bg-[#1a1a1a] py-2.5 pl-8 pr-3 text-xs outline-none focus:border-[#ff5e00]">
         </div>
-        <button type="button" id="category-all" class="mb-2 rounded-xl border border-zinc-800 bg-[#1a1a1a] px-3 py-3 text-left text-xs font-bold hover:border-[#ff5e00]">Todas las categorías</button>
+        <button type="button" id="category-all" class="mb-2 flex w-full items-center gap-3 rounded-xl border border-zinc-800 bg-[#1a1a1a] px-3 py-3 text-left text-xs font-bold hover:border-[#ff5500]">
+          <i class="fa-solid fa-grip text-[#ff5500]" aria-hidden="true"></i><span id="category-all-label" class="flex-1">Todas las categorías</span>
+          <i id="category-all-check" class="fa-solid fa-check text-[#ff5500]" aria-hidden="true"></i>
+        </button>
         <div id="category-drawer-list" class="flex-1 overflow-y-auto space-y-1.5 pb-6"></div>
       </aside>
     </div>
@@ -96,6 +99,18 @@ nav.fixed.bottom-0>button>span{display:block;width:100%;overflow:hidden;white-sp
 
 <!-- APP PRINCIPAL -->
 <div id="app-screen" class="hidden flex-1 flex flex-col pb-16">
+  <div id="downloads-view" class="hidden fixed inset-0 z-50 bg-[#0d0d0d] p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="downloads-title">
+    <div class="mx-auto max-w-5xl">
+      <div class="mb-5 flex items-center justify-between border-b border-zinc-800 pb-3">
+        <div>
+          <h2 id="downloads-title" class="text-lg font-black text-white">Mi Lista / Favoritos Offline</h2>
+          <p class="mt-1 text-xs text-zinc-400">Tus títulos guardados en este navegador</p>
+        </div>
+        <button id="downloads-close" type="button" aria-label="Cerrar Mi Lista" class="h-10 w-10 rounded-full bg-zinc-800 text-white"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div id="downloads-content"></div>
+    </div>
+  </div>
 
   <!-- TAB 1: INICIO (PELÍCULAS Y SERIES) -->
   <div id="tab-inicio" class="flex-1 flex flex-col">

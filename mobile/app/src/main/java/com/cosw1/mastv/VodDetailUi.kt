@@ -7,6 +7,7 @@ import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Environment
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -15,10 +16,13 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +48,7 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -68,9 +73,11 @@ fun FastVodHomeScreen(
     var items by remember(cacheKey) { mutableStateOf(snapshot?.items ?: emptyList()) }
     var search by remember { mutableStateOf("") }
     var selectedItem by remember { mutableStateOf<StreamItem?>(null) }
-    var heroIdx by remember { mutableIntStateOf(0) }
     var platformFilter by remember { mutableStateOf<List<String>?>(null) }
     var platformError by remember { mutableStateOf<String?>(null) }
+    var showCategoryDrawer by remember { mutableStateOf(false) }
+    var categorySearch by remember { mutableStateOf("") }
+    var selectedCategoryExplicitly by remember { mutableStateOf(false) }
 
     val platforms = listOf(
         PlatformBrand("Netflix", listOf("netflix"), Color(0xFFE50914)),
@@ -129,6 +136,7 @@ fun FastVodHomeScreen(
                 cats = (0 until arr.length()).map {
                     CategoryItem(arr.getJSONObject(it).getString("category_id"), arr.getJSONObject(it).getString("category_name"))
                 }
+                selectedCategoryExplicitly = false
                 activeCat = cats.firstOrNull()
                 catalogCache.put(cacheKey, SessionCatalogCache.Snapshot(cats, items, activeCat?.id))
             }
@@ -137,31 +145,50 @@ fun FastVodHomeScreen(
 
     LaunchedEffect(activeCat, isSeries, isDramaOnly, dns, user, pass) {
         if (isDramaOnly) return@LaunchedEffect
-        val c = activeCat ?: return@LaunchedEffect
+        if (cats.isEmpty()) return@LaunchedEffect
         try {
             val act = if (isSeries) "get_series" else "get_vod_streams"
-            val arr = JSONArray(apiCache.fetch("$dns/player_api.php?username=$user&password=$pass&action=$act&category_id=${c.id}", 5000))
-            val maxItems = minOf(arr.length(), 80)
-            items = parseStreams(arr, isSeries).take(maxItems)
-            heroIdx = 0
-            catalogCache.put(cacheKey, SessionCatalogCache.Snapshot(cats, items, c.id))
+            val category = activeCat
+            val url = category?.let {
+                "$dns/player_api.php?username=$user&password=$pass&action=$act&category_id=${it.id}"
+            } ?: "$dns/player_api.php?username=$user&password=$pass&action=$act"
+            val arr = JSONArray(apiCache.fetch(url, 5000))
+            items = parseStreams(arr, isSeries).take(minOf(arr.length(), 80))
+            catalogCache.put(cacheKey, SessionCatalogCache.Snapshot(cats, items, category?.id))
         } catch (_: Exception) {}
     }
 
+    val visibleItems = if (selectedCategoryExplicitly) items else items.filterNot { item ->
+        isExcludedRecommendation(item.name) ||
+            cats.firstOrNull { it.id == item.categoryId }?.name?.let(::isExcludedRecommendation) == true
+    }
     val platformItems = if (platformFilter == null) {
-        items
+        visibleItems
     } else {
-        items.filter { item ->
+        visibleItems.filter { item ->
             val name = item.name.lowercase(Locale.ROOT)
             platformFilter.orEmpty().any { name.contains(it) }
         }
     }
-    val slides = platformItems.take(5)
-    LaunchedEffect(slides) {
+    val slides = platformItems.filterNot { item ->
+        isExcludedRecommendation(item.name) ||
+            cats.firstOrNull { it.id == item.categoryId }?.name?.let(::isExcludedRecommendation) == true
+    }.take(5)
+    val heroPager = rememberPagerState(pageCount = { slides.size })
+    LaunchedEffect(heroPager, slides.size) {
         if (slides.size > 1) {
-            while (true) { delay(4500); heroIdx = (heroIdx + 1) % slides.size }
+            snapshotFlow { heroPager.isScrollInProgress }
+                .collectLatest { dragging ->
+                    if (!dragging) {
+                        delay(4_000)
+                        if (!heroPager.isScrollInProgress) {
+                            heroPager.animateScrollToPage((heroPager.currentPage + 1) % slides.size)
+                        }
+                    }
+                }
         }
     }
+    BackHandler(enabled = showCategoryDrawer) { showCategoryDrawer = false }
 
     selectedItem?.let { item ->
         FastMovieDetailScreen(dns, user, pass, item, item.isSeries, player, apiCache, autoPlayOnOpen = isDramaOnly, onFullscreenChanged = onFullscreenChanged) {
@@ -220,6 +247,7 @@ fun FastVodHomeScreen(
         return
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.background(OrangeMain, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 6.dp)) {
@@ -227,15 +255,18 @@ fun FastVodHomeScreen(
             }
             Spacer(Modifier.width(10.dp))
             OutlinedTextField(value = search, onValueChange = { search = it }, placeholder = { Text("Buscar...", fontSize = 12.sp) }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f).height(54.dp))
+            IconButton(onClick = { showCategoryDrawer = true }) {
+                Icon(Icons.Default.FilterList, contentDescription = "Filtrar categorías", tint = OrangeMain)
+            }
         }
 
         if (!isDramaOnly) {
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                Column(Modifier.clickable { isSeries = false }) {
+                Column(Modifier.clickable { isSeries = false; selectedCategoryExplicitly = false }) {
                     Text("PELÍCULAS", color = if (!isSeries) Color.White else Color.Gray, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                     Box(Modifier.width(36.dp).height(3.dp).background(if (!isSeries) OrangeMain else Color.Transparent))
                 }
-                Column(Modifier.clickable { isSeries = true }) {
+                Column(Modifier.clickable { isSeries = true; selectedCategoryExplicitly = false }) {
                     Text("SERIES", color = if (isSeries) Color.White else Color.Gray, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                     Box(Modifier.width(36.dp).height(3.dp).background(if (isSeries) OrangeMain else Color.Transparent))
                 }
@@ -243,24 +274,28 @@ fun FastVodHomeScreen(
         }
 
         if (slides.isNotEmpty() && search.isBlank()) {
-            val cur = slides[heroIdx % slides.size]
-            Box(Modifier.fillMaxWidth().height(205.dp).clip(RoundedCornerShape(16.dp)).background(CardDark).clickable { selectedItem = cur }) {
-                AsyncImage(model = cur.icon, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(0.88f)))))
-                Column(Modifier.align(Alignment.BottomStart).padding(14.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
-                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(cur.name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text("★★★★☆", color = OrangeMain, fontSize = 12.sp)
-                        }
-                        Box(Modifier.size(44.dp).background(OrangeMain, CircleShape), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(26.dp))
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                        slides.forEachIndexed { i, _ ->
-                            Box(Modifier.padding(horizontal = 3.dp).height(5.dp).width(if (i == heroIdx) 18.dp else 6.dp).clip(CircleShape).background(if (i == heroIdx) OrangeMain else Color.White.copy(0.4f)))
+            Box(Modifier.fillMaxWidth().height(205.dp).clip(RoundedCornerShape(16.dp)).background(CardDark)) {
+                HorizontalPager(state = heroPager, modifier = Modifier.fillMaxSize()) { page ->
+                    val cur = slides[page]
+                    Box(Modifier.fillMaxSize().clickable { selectedItem = cur }) {
+                        AsyncImage(model = cur.icon, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(0.88f)))))
+                        Column(Modifier.align(Alignment.BottomStart).padding(14.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
+                                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(cur.name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text("★★★★☆", color = OrangeMain, fontSize = 12.sp)
+                                }
+                                Box(Modifier.size(44.dp).background(OrangeMain, CircleShape), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(26.dp))
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                                slides.forEachIndexed { i, _ ->
+                                    Box(Modifier.padding(horizontal = 3.dp).height(5.dp).width(if (i == heroPager.currentPage) 18.dp else 6.dp).clip(CircleShape).background(if (i == heroPager.currentPage) OrangeMain else Color.White.copy(0.4f)))
+                                }
+                            }
                         }
                     }
                 }
@@ -287,6 +322,7 @@ fun FastVodHomeScreen(
                                 val match = matchingCategory
                                 if (match != null) {
                                     platformFilter = null
+                                    selectedCategoryExplicitly = false
                                     activeCat = match
                                 } else {
                                     platformFilter = tokens
@@ -331,6 +367,89 @@ fun FastVodHomeScreen(
                 repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
             }
         }
+    }
+    if (showCategoryDrawer) {
+        FastVodCategoryDrawer(
+            isSeries = isSeries,
+            categories = cats,
+            query = categorySearch,
+            selectedId = activeCat?.id,
+            onQueryChange = { categorySearch = it },
+            onSelect = { category ->
+                selectedCategoryExplicitly = true
+                platformFilter = null
+                activeCat = category
+                showCategoryDrawer = false
+                categorySearch = ""
+            },
+            onAll = {
+                selectedCategoryExplicitly = false
+                platformFilter = null
+                activeCat = null
+                showCategoryDrawer = false
+                categorySearch = ""
+            },
+            onDismiss = { showCategoryDrawer = false },
+        )
+    }
+    }
+}
+
+private fun isExcludedRecommendation(value: String): Boolean {
+    val text = value.lowercase(Locale.ROOT)
+        .replace('á', 'a').replace('é', 'e').replace('í', 'i')
+        .replace('ó', 'o').replace('ú', 'u').replace('ü', 'u')
+    return listOf("karaoke", "videos musicales", "video musical", "concierto", "audiolibro", "adultos")
+        .any(text::contains)
+}
+
+@Composable
+private fun FastVodCategoryDrawer(
+    isSeries: Boolean,
+    categories: List<CategoryItem>,
+    query: String,
+    selectedId: String?,
+    onQueryChange: (String) -> Unit,
+    onSelect: (CategoryItem) -> Unit,
+    onAll: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.65f)).clickable(onClick = onDismiss)) {
+        Column(
+            Modifier.align(Alignment.CenterEnd).fillMaxHeight().widthIn(max = 420.dp)
+                .fillMaxWidth(0.9f).background(Color(0xFF0D0D0D)).clickable(onClick = {}).padding(20.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (isSeries) "Categorías de Series" else "Categorías de Películas", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Cerrar categorías", tint = Color.White) }
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                placeholder = { Text(if (isSeries) "Buscar Series..." else "Buscar Películas...") },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = OrangeMain, cursorColor = OrangeMain),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            FastVodCategoryRow(if (isSeries) "Todas las Series" else "Todas las Películas", selectedId == null, onAll)
+            LazyColumn {
+                items(categories.filter { it.name.contains(query.trim(), true) }, key = { it.id }) { category ->
+                    FastVodCategoryRow(category.name, category.id == selectedId) { onSelect(category) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FastVodCategoryRow(name: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp, horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Default.Apps, contentDescription = null, tint = OrangeMain)
+        Text(name, color = Color.White, modifier = Modifier.weight(1f).padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (selected) Icon(Icons.Default.Check, contentDescription = "Seleccionada", tint = OrangeMain)
     }
 }
 
@@ -614,7 +733,8 @@ fun FastMovieDetailScreen(
                 OutlinedButton(
                     onClick = {
                         try {
-                            val req = DownloadManager.Request(Uri.parse(activeUrl)).setTitle(item.name).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED).setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "${item.name}.${item.ext}")
+                            val wifiOnly = ctx.getSharedPreferences("mastv_prefs", Context.MODE_PRIVATE).getBoolean("downloads_wifi_only", true)
+                            val req = DownloadManager.Request(Uri.parse(activeUrl)).setTitle(item.name).setAllowedOverMetered(!wifiOnly).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED).setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "${item.name}.${item.ext}")
                             (ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
                             Toast.makeText(ctx, "Descargando...", Toast.LENGTH_SHORT).show()
                         } catch (_: Exception) {}
@@ -671,7 +791,8 @@ Spacer(Modifier.width(10.dp))
 Text(label.substringAfter(" • "), color = if (active) OrangeMain else Color.White, fontSize = 12.sp, fontWeight = if (active) FontWeight.Black else FontWeight.Bold, modifier = Modifier.weight(1f))
 IconButton(onClick = {
 try {
-val req = DownloadManager.Request(Uri.parse(epUrl)).setTitle(label).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED).setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "${item.name}-${label}.mp4")
+val wifiOnly = ctx.getSharedPreferences("mastv_prefs", Context.MODE_PRIVATE).getBoolean("downloads_wifi_only", true)
+val req = DownloadManager.Request(Uri.parse(epUrl)).setTitle(label).setAllowedOverMetered(!wifiOnly).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED).setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "${item.name}-${label}.mp4")
 (ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
 Toast.makeText(ctx, "Descargando episodio...", Toast.LENGTH_SHORT).show()
 } catch (_: Exception) {}

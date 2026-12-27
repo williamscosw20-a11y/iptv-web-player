@@ -1,6 +1,7 @@
 package com.cosw1.mastv.tv
 
 import android.app.Activity
+import android.app.DownloadManager
 import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.pm.ActivityInfo
@@ -8,11 +9,13 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.StatFs
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.util.Rational
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
 import androidx.compose.foundation.*
@@ -20,6 +23,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,6 +32,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +69,7 @@ import androidx.media3.ui.PlayerView
 import androidx.media3.ui.TrackSelectionDialogBuilder
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -86,6 +93,14 @@ private val tvDramaKeywords = listOf("dramabox", "drama", "novela")
 
 private fun String.matchesDramaContent(): Boolean =
     tvDramaKeywords.any { contains(it, ignoreCase = true) }
+
+private fun isExcludedVodCategory(value: String): Boolean {
+    val normalized = value.lowercase(Locale.ROOT)
+        .replace('á', 'a').replace('é', 'e').replace('í', 'i')
+        .replace('ó', 'o').replace('ú', 'u').replace('ü', 'u')
+    return listOf("karaoke", "videos musicales", "video musical", "concierto", "audiolibro", "adultos")
+        .any(normalized::contains)
+}
 
 data class ServerOption(val name: String, val url: String)
 data class CategoryItem(val id: String, val name: String)
@@ -1238,6 +1253,11 @@ fun VodHomeScreen(dns: String, user: String, pass: String, isDramaOnly: Boolean,
     var activeCat by remember { mutableStateOf<CategoryItem?>(null) }
     var items by remember { mutableStateOf<List<StreamItem>>(emptyList()) }
     var search by remember { mutableStateOf("") }
+    var showCategoryDrawer by remember { mutableStateOf(false) }
+    var categorySearch by remember { mutableStateOf("") }
+    var categorySelectedExplicitly by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showCategoryDrawer) { showCategoryDrawer = false }
 
     LaunchedEffect(isSeries, isDramaOnly) {
         try {
@@ -1292,23 +1312,31 @@ fun VodHomeScreen(dns: String, user: String, pass: String, isDramaOnly: Boolean,
             val act = if (isSeries) "get_series_categories" else "get_vod_categories"
             val arr = JSONArray(apiCache.fetch("$dns/player_api.php?username=$user&password=$pass&action=$act", 5000))
             cats = (0 until arr.length()).map { CategoryItem(arr.getJSONObject(it).getString("category_id"), arr.getJSONObject(it).getString("category_name")) }
-            activeCat = cats.firstOrNull()
+            categorySelectedExplicitly = false
+            activeCat = cats.firstOrNull { !isExcludedVodCategory(it.name) } ?: cats.firstOrNull()
         } catch (_: Exception) {}
     }
     LaunchedEffect(activeCat, isSeries) {
         if (isDramaOnly) return@LaunchedEffect
-        val c = activeCat ?: return@LaunchedEffect
+        if (cats.isEmpty()) return@LaunchedEffect
         try {
             val act = if (isSeries) "get_series" else "get_vod_streams"
-            val arr = JSONArray(apiCache.fetch("$dns/player_api.php?username=$user&password=$pass&action=$act&category_id=${c.id}", 5000))
-            items = (0 until arr.length()).map { val o = arr.getJSONObject(it); StreamItem(o.optString("stream_id", o.optString("series_id")), o.getString("name"), o.optString("stream_icon", o.optString("cover", "")), o.optString("container_extension", "mp4")) }
+            val url = activeCat?.let {
+                "$dns/player_api.php?username=$user&password=$pass&action=$act&category_id=${it.id}"
+            } ?: "$dns/player_api.php?username=$user&password=$pass&action=$act"
+            val arr = JSONArray(apiCache.fetch(url, 5000))
+            items = (0 until arr.length()).map { val o = arr.getJSONObject(it); StreamItem(o.optString("stream_id", o.optString("series_id")), o.getString("name"), o.optString("stream_icon", o.optString("cover", "")), o.optString("container_extension", "mp4"), o.optString("category_id")) }
         } catch (_: Exception) {}
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(if (isDramaOnly) "DRAMABOX" else "MASTV", color = OrangeMain, fontWeight = FontWeight.Black, fontSize = 18.sp)
             Spacer(Modifier.width(10.dp)); OutlinedTextField(value = search, onValueChange = { search = it }, placeholder = { Text("Buscar...", fontSize = 12.sp) }, singleLine = true, modifier = Modifier.weight(1f).height(48.dp))
+            if (!isDramaOnly) IconButton(onClick = { showCategoryDrawer = true }) {
+                Icon(Icons.Default.FilterList, contentDescription = "Filtrar categorías", tint = OrangeMain)
+            }
         }
         if (!isDramaOnly) {
             Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -1316,17 +1344,146 @@ fun VodHomeScreen(dns: String, user: String, pass: String, isDramaOnly: Boolean,
                 Text("SERIES", color = if (isSeries) OrangeMain else Color.Gray, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { isSeries = true })
             }
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
-            items(cats) { cat -> FilterChip(selected = cat.id == activeCat?.id, onClick = { activeCat = cat }, label = { Text(cat.name, fontSize = 11.sp) }) }
+        val visibleItems = if (categorySelectedExplicitly) items else items.filterNot { item ->
+            isExcludedVodCategory(item.name) ||
+                cats.firstOrNull { it.id == item.categoryId }?.name?.let(::isExcludedVodCategory) == true
         }
-        LazyVerticalGrid(columns = GridCells.Fixed(3), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(items.filter { it.name.contains(search, ignoreCase = true) }.take(60)) { item ->
+        val heroItems = items.filterNot { item ->
+            isExcludedVodCategory(item.name) ||
+                cats.firstOrNull { it.id == item.categoryId }?.name?.let(::isExcludedVodCategory) == true
+        }.take(5)
+        val heroPager = rememberPagerState(pageCount = { heroItems.size })
+        LaunchedEffect(heroPager, heroItems.size) {
+            if (heroItems.size > 1) {
+                snapshotFlow { heroPager.isScrollInProgress }.collectLatest { dragging ->
+                    if (!dragging) {
+                        delay(4_000)
+                        if (!heroPager.isScrollInProgress) {
+                            heroPager.animateScrollToPage((heroPager.currentPage + 1) % heroItems.size)
+                        }
+                    }
+                }
+            }
+        }
+        if (heroItems.isNotEmpty()) {
+            Box(
+                Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF1C1C1C)).tvFocusAffordance(),
+            ) {
+                HorizontalPager(state = heroPager, modifier = Modifier.fillMaxSize()) { page ->
+                    val item = heroItems[page]
+                    Box(Modifier.fillMaxSize().clickable { if (!isSeries) onPlayVod("$dns/movie/$user/$pass/${item.id}.${item.ext}", item.name) }) {
+                        AsyncImage(model = item.icon, contentDescription = item.name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f)))))
+                        Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
+                            Text("DESTACADO", color = OrangeMain, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(item.name, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.Center) {
+                                repeat(heroItems.size) { index ->
+                                    Box(
+                                        Modifier.padding(horizontal = 4.dp).size(if (index == heroPager.currentPage) 9.dp else 6.dp)
+                                            .clip(CircleShape)
+                                            .background(if (index == heroPager.currentPage) OrangeMain else Color.White.copy(alpha = 0.45f)),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Text(
+            activeCat?.name ?: "HOY RECOMIENDA",
+            color = Color.White,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.ExtraBold,
+        )
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            items(visibleItems.filter { it.name.contains(search, ignoreCase = true) }.take(60)) { item ->
                 Column(Modifier.clip(RoundedCornerShape(10.dp)).background(CardDark).clickable { if (!isSeries) onPlayVod("$dns/movie/$user/$pass/${item.id}.${item.ext}", item.name) }) {
                     AsyncImage(model = item.icon, contentDescription = null, modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Color.DarkGray), contentScale = ContentScale.Crop)
                     Text(item.name, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(6.dp))
                 }
             }
         }
+    }
+    if (showCategoryDrawer) {
+        FastTvCategoryDrawer(
+            isSeries = isSeries,
+            categories = cats,
+            query = categorySearch,
+            selectedId = activeCat?.id,
+            onQueryChange = { categorySearch = it },
+            onSelect = {
+                categorySelectedExplicitly = true
+                activeCat = it
+                showCategoryDrawer = false
+                categorySearch = ""
+            },
+            onAll = {
+                categorySelectedExplicitly = false
+                activeCat = null
+                showCategoryDrawer = false
+                categorySearch = ""
+            },
+            onDismiss = { showCategoryDrawer = false },
+        )
+    }
+    }
+}
+
+@Composable
+private fun FastTvCategoryDrawer(
+    isSeries: Boolean,
+    categories: List<CategoryItem>,
+    query: String,
+    selectedId: String?,
+    onQueryChange: (String) -> Unit,
+    onSelect: (CategoryItem) -> Unit,
+    onAll: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.65f)).clickable(onClick = onDismiss)) {
+        Column(
+            Modifier.align(Alignment.CenterEnd).fillMaxHeight().widthIn(max = 680.dp)
+                .fillMaxWidth(0.82f).background(BgDark).clickable(onClick = {}).padding(28.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (isSeries) "Categorías de Series" else "Categorías de Películas", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Cerrar categorías", tint = Color.White) }
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                placeholder = { Text(if (isSeries) "Buscar Series..." else "Buscar Películas...") },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = OrangeMain, cursorColor = OrangeMain),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            FastTvCategoryRow(if (isSeries) "Todas las Series" else "Todas las Películas", selectedId == null, onAll)
+            LazyColumn {
+                items(categories.filter { it.name.contains(query.trim(), true) }, key = { it.id }) { category ->
+                    FastTvCategoryRow(category.name, category.id == selectedId) { onSelect(category) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FastTvCategoryRow(name: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().tvFocusAffordance().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Default.Apps, contentDescription = null, tint = OrangeMain, modifier = Modifier.size(24.dp))
+        Text(name, color = Color.White, fontSize = 18.sp, modifier = Modifier.weight(1f).padding(start = 16.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (selected) Icon(Icons.Default.Check, contentDescription = "Seleccionada", tint = OrangeMain)
     }
 }
 
@@ -1336,6 +1493,9 @@ fun SettingsScreen(user: String, exp: String, days: String, cons: String, server
     val prefs = remember { ctx.getSharedPreferences("mastv_prefs", Context.MODE_PRIVATE) }
     var pipEnabled by remember { mutableStateOf(prefs.getBoolean("pip_enabled", true)) }
     var parentalVisible by remember { mutableStateOf(!prefs.getBoolean("parental_hidden", false)) }
+    var downloadsWifiOnly by remember { mutableStateOf(prefs.getBoolean("downloads_wifi_only", true)) }
+    var showDownloads by remember { mutableStateOf(false) }
+    var downloadRows by remember { mutableStateOf(emptyList<Pair<String, Long>>()) }
     val today = days == "0" || days.equals("HOY", ignoreCase = true)
 
     LazyColumn(
@@ -1366,7 +1526,27 @@ fun SettingsScreen(user: String, exp: String, days: String, cons: String, server
         }
         item { Text("DESCARGAS E HISTORIAL", color = Color.Gray, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
         item {
-            TvSettingsAction("Mis descargas") {}
+            TvSettingsAction("Mis descargas") {
+                downloadRows = queryTvDownloadRows(ctx)
+                showDownloads = true
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(12.dp).tvFocusAffordance(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Descargar solo con WiFi", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Con datos móviles, la descarga espera al WiFi", color = Color.Gray, fontSize = 11.sp)
+                }
+                Switch(
+                    checked = downloadsWifiOnly,
+                    onCheckedChange = {
+                        downloadsWifiOnly = it
+                        prefs.edit().putBoolean("downloads_wifi_only", it).apply()
+                    },
+                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = OrangeMain),
+                )
+            }
             TvSettingsAction("Borrar historial") {}
         }
         item { Text("REPRODUCTOR", color = Color.Gray, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
@@ -1398,7 +1578,71 @@ fun SettingsScreen(user: String, exp: String, days: String, cons: String, server
             Button(onClick = onLogout, colors = ButtonDefaults.buttonColors(containerColor = OrangeMain), modifier = Modifier.fillMaxWidth().height(50.dp).tvFocusAffordance(), shape = RoundedCornerShape(12.dp)) { Text("CERRAR SESIÓN", color = Color.White, fontWeight = FontWeight.Black) }
         }
     }
+    if (showDownloads) {
+        val usedBytes = downloadRows.sumOf { it.second.coerceAtLeast(0L) }
+        val freeBytes = StatFs(ctx.filesDir.path).availableBytes
+        AlertDialog(
+            onDismissRequest = { showDownloads = false },
+            title = { Text("Mis descargas") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "Descargas: ${formatTvBytes(usedBytes)} · Libre: ${String.format(Locale.US, "%.1f GB", freeBytes / 1024.0 / 1024.0 / 1024.0)}",
+                        color = Color.Gray,
+                        fontSize = 12.sp,
+                    )
+                    if (downloadRows.isEmpty()) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(Modifier.size(56.dp).background(CardDark, CircleShape), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Download, contentDescription = null, tint = OrangeMain)
+                            }
+                            Text(
+                                "Todavía no descargaste nada. En una película toca 'Descargar', o la flecha al lado de cada capítulo.",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                            )
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            downloadRows.forEach { (title, bytes) ->
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Download, contentDescription = null, tint = OrangeMain)
+                                    Text(title, color = Color.White, modifier = Modifier.weight(1f).padding(horizontal = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(formatTvBytes(bytes), color = Color.Gray, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDownloads = false }) { Text("Cerrar", color = OrangeMain) }
+            },
+            containerColor = CardDark,
+        )
+    }
 }
+
+private fun queryTvDownloadRows(context: Context): List<Pair<String, Long>> {
+    val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+    return manager.query(DownloadManager.Query()).use { cursor ->
+        buildList {
+            val titleColumn = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE)
+            val downloadedColumn = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+            while (cursor.moveToNext()) {
+                add(cursor.getString(titleColumn).orEmpty() to cursor.getLong(downloadedColumn))
+            }
+        }
+    }
+}
+
+private fun formatTvBytes(bytes: Long): String =
+    if (bytes >= 1024 * 1024) String.format(Locale.US, "%.1f MB", bytes / 1024f / 1024f)
+    else String.format(Locale.US, "%d KB", (bytes.coerceAtLeast(0L) + 1023L) / 1024L)
 
 @Composable
 private fun TvSettingsAction(title: String, onClick: () -> Unit) {
