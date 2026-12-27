@@ -226,17 +226,58 @@ nav.fixed.bottom-0>button>span{display:block;width:100%;overflow:hidden;white-sp
     </div>
 
     <div class="space-y-2">
-      <p class="text-[11px] font-bold text-zinc-500 uppercase">Reproductor y Cuenta</p>
+      <p class="text-[11px] font-bold text-zinc-500 uppercase">Aplicación</p>
       <div class="bg-[#161616] rounded-2xl divide-y divide-zinc-800/80 text-xs">
+        <div onclick="checkForUpdates()" class="p-3.5 flex items-center justify-between cursor-pointer hover:bg-zinc-800/50">
+          <div class="flex items-center gap-3"><i class="fa-solid fa-cloud-arrow-down text-emerald-400 text-base"></i><div><p class="font-bold">Verificar actualizaciones</p><p class="text-zinc-500 text-[11px]">Versión actual: <span id="app-version">1.1</span></p></div></div>
+          <i class="fa-solid fa-chevron-right text-zinc-600"></i>
+        </div>
         <div onclick="refreshCache()" class="p-3.5 flex items-center justify-between cursor-pointer hover:bg-zinc-800/50">
           <div class="flex items-center gap-3"><i class="fa-solid fa-rotate text-emerald-400 text-base"></i><div><p class="font-bold">Actualizar listas de contenido</p><p class="text-zinc-500 text-[11px]">Canales, películas y series</p></div></div>
           <i class="fa-solid fa-chevron-right text-zinc-600"></i>
         </div>
-        <div class="p-3.5 flex items-center justify-between">
-          <div class="flex items-center gap-3"><i class="fa-solid fa-server text-sky-400 text-base"></i><div><p class="font-bold">Servidor conectado</p><p class="text-zinc-500 text-[11px]">En uso: <span id="set-server-name">Mas tv</span></p></div></div>
+      </div>
+    </div>
+
+    <div class="space-y-2">
+      <p class="text-[11px] font-bold text-zinc-500 uppercase">Descargas e Historial</p>
+      <div class="bg-[#161616] rounded-2xl divide-y divide-zinc-800/80 text-xs">
+        <div onclick="showDownloads()" class="p-3.5 flex items-center justify-between cursor-pointer hover:bg-zinc-800/50">
+          <div class="flex items-center gap-3"><i class="fa-solid fa-download text-sky-400 text-base"></i><div><p class="font-bold">Mis descargas</p><p class="text-zinc-500 text-[11px]">Archivos disponibles</p></div></div>
+          <i class="fa-solid fa-chevron-right text-zinc-600"></i>
         </div>
-        <div onclick="localStorage.removeItem('iptv_creds');alert('Caché limpiado')" class="p-3.5 flex items-center justify-between cursor-pointer hover:bg-zinc-800/50">
-          <div class="flex items-center gap-3"><i class="fa-solid fa-broom text-amber-400 text-base"></i><div><p class="font-bold">Limpiar Caché</p><p class="text-zinc-500 text-[11px]">Borrar datos guardados localmente</p></div></div>
+        <div onclick="clearPlaybackHistory()" class="p-3.5 flex items-center justify-between cursor-pointer hover:bg-zinc-800/50">
+          <div class="flex items-center gap-3"><i class="fa-solid fa-clock-rotate-left text-amber-400 text-base"></i><div><p class="font-bold">Borrar historial</p><p class="text-zinc-500 text-[11px]">Eliminar historial de reproducción</p></div></div>
+          <i class="fa-solid fa-chevron-right text-zinc-600"></i>
+        </div>
+      </div>
+    </div>
+
+    <div class="space-y-2">
+      <p class="text-[11px] font-bold text-zinc-500 uppercase">Reproductor</p>
+      <div class="bg-[#161616] rounded-2xl p-3 space-y-3 text-xs">
+        <div data-player-section="direct"><p class="mb-2 font-bold">Directo</p><div class="grid grid-cols-3 gap-1"></div></div>
+        <div data-decoder-section="direct"><p class="mb-2 font-bold">Directo · decodificador</p><div class="grid grid-cols-2 gap-1"></div></div>
+        <div data-player-section="cine"><p class="mb-2 font-bold">Cine</p><div class="grid grid-cols-3 gap-1"></div></div>
+        <div data-decoder-section="cine"><p class="mb-2 font-bold">Cine · decodificador</p><div class="grid grid-cols-2 gap-1"></div></div>
+        <div data-player-section="series"><p class="mb-2 font-bold">Series</p><div class="grid grid-cols-3 gap-1"></div></div>
+        <div data-decoder-section="series"><p class="mb-2 font-bold">Series · decodificador</p><div class="grid grid-cols-2 gap-1"></div></div>
+        <label class="flex items-center justify-between pt-1"><span class="font-bold">Ventana flotante (PiP)</span><input id="pip-toggle" type="checkbox" class="accent-[#ff5500]"></label>
+      </div>
+    </div>
+
+    <div class="space-y-2">
+      <p class="text-[11px] font-bold text-zinc-500 uppercase">Cuenta</p>
+      <div class="bg-[#161616] rounded-2xl divide-y divide-zinc-800/80 text-xs">
+        <div class="p-3.5 flex items-center justify-between">
+          <div class="flex items-center gap-3"><i class="fa-solid fa-user text-sky-400 text-base"></i><div><p class="font-bold">Información del usuario</p><p class="text-zinc-500 text-[11px]">Servidor: <span id="set-server-name">Mas tv</span></p></div></div>
+        </div>
+        <label class="p-3.5 flex items-center justify-between cursor-pointer">
+          <div class="flex items-center gap-3"><i class="fa-solid fa-lock text-amber-400 text-base"></i><div><p class="font-bold">Control parental</p><p id="parental-state" class="text-zinc-500 text-[11px]">Visible</p></div></div>
+          <input id="parental-toggle" type="checkbox" class="accent-[#ff5500]">
+        </label>
+        <div onclick="clearWebCache()" class="p-3.5 flex items-center justify-between cursor-pointer hover:bg-zinc-800/50">
+          <div class="flex items-center gap-3"><i class="fa-solid fa-broom text-amber-400 text-base"></i><div><p class="font-bold">Limpiar Caché</p><p id="cache-size" class="text-zinc-500 text-[11px]">Calculando...</p></div></div>
           <i class="fa-solid fa-chevron-right text-zinc-600"></i>
         </div>
       </div>
@@ -247,7 +288,7 @@ nav.fixed.bottom-0>button>span{display:block;width:100%;overflow:hidden;white-sp
   </div>
 
   <!-- BARRA DE NAVEGACIÓN INFERIOR FIJA -->
-  <nav class="fixed bottom-0 inset-x-0 bg-[#111111] border-t border-zinc-800 h-16 flex justify-around items-center z-30 text-[10px] font-bold">
+  <nav class="fixed bottom-0 inset-x-0 bg-[#111111] border-t border-zinc-800 h-16 flex justify-around items-center z-30 text-[10px] font-bold" style="height:calc(4rem + env(safe-area-inset-bottom)); padding-bottom:env(safe-area-inset-bottom)">
   <button onclick="switchTab('inicio')" id="nav-inicio" class="flex flex-col items-center gap-1 tab-active"><svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg><span>INICIO</span></button>
   <button onclick="switchTab('vivo')" id="nav-vivo" class="flex flex-col items-center gap-1 text-zinc-500"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/></svg><span>VIVO</span></button>
   <button onclick="switchTab('partidos')" id="nav-partidos" class="flex flex-col items-center gap-1 text-zinc-500"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6M18 9h1.5a2.5 2.5 0 0 0 0-5H18M4 22h16M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg><span>PARTIDOS</span></button>
