@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.FilterChip
@@ -57,6 +58,7 @@ internal fun CatalogHeader(
     query: String,
     searchHint: String,
     onQueryChange: (String) -> Unit,
+    onFilter: (() -> Unit)? = null,
     // Sólo se pinta en TV: el pull-to-refresh no existe con mando.
     onRefresh: (() -> Unit)? = null,
 ) {
@@ -94,6 +96,19 @@ internal fun CatalogHeader(
                 onQueryChange = onQueryChange,
                 modifier = Modifier.weight(1f),
             )
+            if (onFilter != null) {
+                IconButton(
+                    onClick = onFilter,
+                    modifier = Modifier.padding(start = 8.dp)
+                        .tvFocusAffordance(shape = CircleShape, focusedScale = 1.15f),
+                ) {
+                    Icon(
+                        Icons.Filled.FilterList,
+                        contentDescription = "Filtrar categorías",
+                        tint = MutedText,
+                    )
+                }
+            }
             if (LocalIsTv.current && onRefresh != null) {
                 IconButton(
                     onClick = onRefresh,
@@ -127,12 +142,30 @@ internal fun CatalogHeader(
                 style = MaterialTheme.typography.bodyMedium,
             )
             Spacer(Modifier.height(16.dp))
-            CatalogSearchField(
-                query = query,
-                searchHint = searchHint,
-                onQueryChange = onQueryChange,
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-            )
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CatalogSearchField(
+                    query = query,
+                    searchHint = searchHint,
+                    onQueryChange = onQueryChange,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onFilter != null) {
+                    IconButton(
+                        onClick = onFilter,
+                        modifier = Modifier.padding(start = 8.dp)
+                            .tvFocusAffordance(shape = CircleShape, focusedScale = 1.15f),
+                    ) {
+                        Icon(
+                            Icons.Filled.FilterList,
+                            contentDescription = "Filtrar categorías",
+                            tint = MutedText,
+                        )
+                    }
+                }
+            }
         }
     }
 }

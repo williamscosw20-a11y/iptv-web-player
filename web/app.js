@@ -21,6 +21,7 @@ const platformBrands = [
     { name: "HBO Max", tokens: ["hbo", "hbo max", "max"], style: "bg-gradient-to-r from-[#4b1e99] to-[#7326e7] text-white" },
     { name: "Paramount+", tokens: ["paramount", "paramount+"], style: "bg-[#1046b9] text-white" },
     { name: "ViX", tokens: ["vix", "vix+"], style: "bg-gradient-to-r from-[#ff6b00] to-[#ff0a45] text-white" },
+    { name: "Hulu", tokens: ["hulu"], style: "bg-[#1ce783] text-black" },
     { name: "Crunchyroll", tokens: ["crunchyroll"], style: "bg-[#f47521] text-white" },
     { name: "Apple TV+", tokens: ["apple tv", "apple tv+"], style: "bg-[#f5f5f7] text-black" },
 ];
@@ -237,6 +238,63 @@ async function switchHomeSub(type) {
     if (platformBrands.length) box.firstElementChild?.click();
 }
 
+function openCategoryDrawer() {
+    const drawer = document.getElementById("category-drawer");
+    const list = document.getElementById("category-drawer-list");
+    const search = document.getElementById("category-drawer-search");
+    search.value = "";
+    const cats = tabCache[homeType === "vod" ? "vodCategories" : "seriesCategories"] || [];
+
+    const renderCategories = () => {
+        const query = normalizePlatformText(search.value);
+        list.innerHTML = "";
+        cats.filter(category => {
+            if (!query) return true;
+            return normalizePlatformText(category.category_name).includes(query);
+        }).forEach(category => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "w-full rounded-xl border border-zinc-800 bg-[#1a1a1a] px-3 py-3 text-left text-xs font-semibold hover:border-[#ff5e00] transition";
+            button.textContent = category.category_name;
+            button.onclick = () => {
+                closeCategoryDrawer();
+                loadHomeItems(category.category_id);
+                document.getElementById("home-grid-title").innerHTML =
+                    `<i class="fa-solid fa-folder-open text-[#ff5e00] mr-1"></i>${escapeHtml(category.category_name)}`;
+            };
+            list.appendChild(button);
+        });
+        if (!list.children.length) {
+            list.innerHTML = '<p class="text-xs text-zinc-500 text-center py-8">No se encontraron categorías.</p>';
+        }
+    };
+
+    renderCategories();
+    search.oninput = renderCategories;
+    drawer.classList.remove("hidden");
+}
+
+function closeCategoryDrawer() {
+    document.getElementById("category-drawer").classList.add("hidden");
+}
+
+async function loadAllHomeItems() {
+    const items = await callApi({ action: homeType === "vod" ? "get_vod_streams" : "get_series" });
+    homeItems = Array.isArray(items) ? items : [];
+    document.getElementById("home-grid-title").innerHTML =
+        `<i class="fa-solid fa-fire text-[#ff5e00] mr-1"></i>${homeType === "vod" ? "Todos los estrenos" : "Todas las series"}`;
+    startHeroCarousel(homeItems.slice(0, 5));
+    renderPosterGrid(homeItems.slice(0, 60), "home-grid", homeType);
+}
+
+document.getElementById("home-filter-btn").onclick = openCategoryDrawer;
+document.getElementById("category-drawer-close").onclick = closeCategoryDrawer;
+document.getElementById("category-drawer-backdrop").onclick = closeCategoryDrawer;
+document.getElementById("category-all").onclick = () => {
+    closeCategoryDrawer();
+    loadAllHomeItems();
+};
+
 function normalizePlatformText(value) {
     return String(value || "")
         .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
@@ -292,14 +350,24 @@ async function loadHomeItems(catId) {
     startHeroCarousel(homeItems.slice(0, 5));
     renderPosterGrid(homeItems.slice(0, 60), "home-grid", homeType);
 }
+
+function isExcludedHeroItem(item) {
+    const text = normalizePlatformText(`${item?.name || ""} ${item?.category_name || ""}`);
+    return /\b(karaoke|karaokes|karaoke version|music videos|musica|musical|video musical)\b/.test(text);
+}
+
 function startHeroCarousel(slides) {
     if (heroTimer) clearInterval(heroTimer);
+    slides = slides.filter(item => !isExcludedHeroItem(item));
     if (!slides.length) return;
     let idx = 0;
     const renderSlide = (i) => {
         const it = slides[i];
         document.getElementById("hero-title").textContent = it.name;
         document.getElementById("hero-img").src = it.stream_icon || it.cover || "";
+        const rawYear = it.year || it.releaseDate || it.released || it.added || "";
+        const year = String(rawYear).slice(0, 4);
+        document.getElementById("hero-year").textContent = /^\d{4}$/.test(year) ? year : "Estreno";
         document.getElementById("hero-play-btn").onclick = () => homeType === "vod" ? openMovieDetail(it) : openSeries(it);
         const dots = document.getElementById("hero-dots");
         dots.innerHTML = slides.map((_, d) => `<span class="h-1.5 rounded-full transition-all ${d === i ? "w-4 bg-[#ff5e00]" : "w-1.5 bg-white/40"}"></span>`).join("");
@@ -312,7 +380,14 @@ function renderPosterGrid(list, gridId, mode) {
     list.forEach(it => {
         const d = document.createElement('div');
         d.className = 'bg-[#141414] rounded-xl overflow-hidden cursor-pointer border border-zinc-800 hover:border-[#ff5e00] transition';
-        d.innerHTML = `<div class="aspect-[2/3] bg-zinc-900"><img src="${it.stream_icon || it.cover || ''}" onerror="this.style.opacity='0'" class="w-full h-full object-cover"></div><p class="p-1.5 text-[11px] font-semibold truncate">${it.name}</p>`;
+        d.innerHTML = `<div class="poster-placeholder relative aspect-[2/3] flex items-center justify-center overflow-hidden">
+            <i class="fa-solid fa-clapperboard text-xl opacity-70" aria-hidden="true"></i>
+            <img alt="" class="absolute inset-0 w-full h-full object-cover opacity-0 transition-opacity duration-300">
+        </div><p class="p-1.5 text-[11px] font-semibold truncate">${escapeHtml(it.name || '')}</p>`;
+        const img = d.querySelector('img');
+        img.src = it.stream_icon || it.cover || '';
+        img.onload = () => { img.classList.remove('opacity-0'); };
+        img.onerror = () => { img.remove(); };
         d.onclick = () => mode === 'vod' ? openMovieDetail(it) : openSeries(it);
         g.appendChild(d);
     });

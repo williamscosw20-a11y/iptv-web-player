@@ -65,6 +65,7 @@ import com.iptv.core.designsystem.components.ConfirmDeleteDialog
 import com.iptv.core.designsystem.components.EmptyState
 import com.iptv.core.designsystem.components.IptvAsyncImage
 import com.iptv.core.designsystem.components.LoadingState
+import com.iptv.core.storage.entity.CategoryEntity
 import com.iptv.core.storage.entity.ChannelEntity
 import com.iptv.core.storage.entity.DownloadEntity
 import com.iptv.feature.catalog.R
@@ -89,12 +90,14 @@ fun VodCatalogScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val rows by viewModel.rows.collectAsStateWithLifecycle()
     val languages by viewModel.languages.collectAsStateWithLifecycle()
+    val categories by viewModel.categories.collectAsStateWithLifecycle()
     val browseLoaded by viewModel.browseLoaded.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val downloads by viewModel.downloads.collectAsStateWithLifecycle()
     val favOverride = viewModel::favOverride
     val content = viewModel.paging.collectAsLazyPagingItems()
     var showLanguagePicker by remember { mutableStateOf(false) }
+    var showCategoryPicker by remember { mutableStateOf(false) }
     // Borrar una descarga es destructivo: todos los puntos (menú del póster,
     // papelera de la lista, parrilla) piden confirmación antes de llamar al VM.
     var pendingDelete by remember { mutableStateOf<DownloadEntity?>(null) }
@@ -145,6 +148,9 @@ fun VodCatalogScreen(
             query = state.query,
             searchHint = stringResource(searchHintFor(kind)),
             onQueryChange = viewModel::onQueryChange,
+            onFilter = if (categories.isNotEmpty()) {
+                { showCategoryPicker = true }
+            } else null,
             onRefresh = doRefresh,
         )
         PullToRefreshBox(
@@ -185,8 +191,10 @@ fun VodCatalogScreen(
                     loaded = browseLoaded,
                     kind = kind,
                     languages = languages,
+                    categories = categories,
                     selectedLanguage = state.language,
                     onLanguageClick = { showLanguagePicker = true },
+                    onCategoryClick = viewModel::openCategory,
                     onRowClick = viewModel::openGrid,
                     onItemClick = onItemClick,
                     onResumeItem = onResumeItem,
@@ -205,6 +213,16 @@ fun VodCatalogScreen(
                 selected = state.language,
                 onSelect = viewModel::selectLanguage,
                 onDismiss = { showLanguagePicker = false },
+            )
+        }
+        if (showCategoryPicker) {
+            CategoryPickerDialog(
+                categories = categories,
+                selected = null,
+                onSelect = { categoryId ->
+                    categories.firstOrNull { it.id == categoryId }?.let(viewModel::openCategory)
+                },
+                onDismiss = { showCategoryPicker = false },
             )
         }
         pendingDelete?.let { download ->
@@ -229,8 +247,10 @@ private fun BrowseMode(
     loaded: Boolean,
     kind: ContentKind,
     languages: List<Pair<String, Int>>,
+    categories: List<CategoryEntity>,
     selectedLanguage: String?,
     onLanguageClick: () -> Unit,
+    onCategoryClick: (CategoryEntity) -> Unit,
     onRowClick: (VodCatalogViewModel.BrowseRow) -> Unit,
     onItemClick: (Long) -> Unit,
     onResumeItem: ((Long) -> Unit)?,
@@ -248,6 +268,45 @@ private fun BrowseMode(
         verticalArrangement = Arrangement.spacedBy(20.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
+        item(key = "platforms") {
+            val platforms = listOf(
+                "Netflix", "Prime Video", "Disney+", "HBO Max",
+                "Paramount+", "ViX", "Hulu", "Crunchyroll", "Apple TV+",
+            )
+            Column {
+                Text(
+                    text = "Plataformas",
+                    color = MutedText,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 16.dp, bottom = 8.dp),
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                ) {
+                    items(platforms) { platform ->
+                        val key = platform.lowercase()
+                            .replace("prime video", "prime")
+                            .replace("apple tv+", "apple tv")
+                            .replace("hbo max", "hbo")
+                        CategoryChip(
+                            label = platform,
+                            selected = false,
+                            onClick = {
+                                categories.firstOrNull { category ->
+                                    val name = category.name.lowercase()
+                                    name.contains(key) ||
+                                        (platform == "Netflix" && name.contains("netflix")) ||
+                                        (platform == "Disney+" && name.contains("disney")) ||
+                                        (platform == "Prime Video" && name.contains("amazon"))
+                                }?.let(onCategoryClick)
+                            },
+                        )
+                    }
+                }
+            }
+        }
         if (languages.isNotEmpty()) {
             item(key = "language") {
                 Box(Modifier.padding(horizontal = 16.dp)) {
@@ -273,7 +332,15 @@ private fun BrowseMode(
                     when (row) {
                         is VodCatalogViewModel.BrowseRow.ContinueWatching,
                         is VodCatalogViewModel.BrowseRow.Downloads -> null
-                        else -> row.items.firstOrNull()?.channel
+                        else -> {
+                            val categoryName = when (row) {
+                                is VodCatalogViewModel.BrowseRow.Category -> row.name
+                                else -> ""
+                            }
+                            row.items.firstOrNull {
+                                !isHeroExcluded(categoryName, it.channel.name)
+                            }?.channel
+                        }
                     }
                 }
                 if (featured != null) {
@@ -311,6 +378,20 @@ private fun BrowseMode(
             }
         }
     }
+}
+
+private fun isHeroExcluded(categoryName: String, itemName: String): Boolean {
+    val text = "${categoryName} ${itemName}".lowercase()
+        .replace('á', 'a').replace('é', 'e').replace('í', 'i')
+        .replace('ó', 'o').replace('ú', 'u').replace('ü', 'u')
+    return listOf(
+        "karaoke",
+        "karaokes",
+        "music video",
+        "musica",
+        "musical",
+        "video musical",
+    ).any(text::contains)
 }
 
 @Composable

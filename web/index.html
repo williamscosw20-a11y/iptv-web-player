@@ -11,6 +11,7 @@
 body{background:#0d0d0d;color:#fff;font-family:system-ui,-apple-system,sans-serif}
 .no-scrollbar::-webkit-scrollbar{display:none}
 .tab-active{color:#ff5e00}
+.poster-placeholder{background:#1A1A1A;color:#6b7280}
 nav.fixed.bottom-0{display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
 nav.fixed.bottom-0>button{min-width:0;padding-left:.25rem;padding-right:.25rem}
 nav.fixed.bottom-0>button>span{display:block;width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:8.5px;line-height:1}
@@ -73,6 +74,22 @@ nav.fixed.bottom-0>button>span{display:block;width:100%;overflow:hidden;white-sp
       <p>Conexiones: <b id="modal-connections"></b> en uso</p>
       <p id="modal-warning" class="text-xs text-zinc-400"></p>
     </div>
+
+    <div id="category-drawer" class="hidden fixed inset-0 z-50 bg-black/70" role="dialog" aria-modal="true" aria-labelledby="category-drawer-title">
+      <button type="button" id="category-drawer-backdrop" aria-label="Cerrar filtros" class="absolute inset-0 w-full h-full"></button>
+      <aside class="absolute right-0 top-0 h-full w-[82%] max-w-sm bg-[#111111] border-l border-zinc-800 p-4 flex flex-col shadow-2xl">
+        <div class="flex items-center justify-between mb-4">
+          <h2 id="category-drawer-title" class="text-sm font-black uppercase tracking-wide">Categorías</h2>
+          <button type="button" id="category-drawer-close" aria-label="Cerrar" class="w-8 h-8 rounded-full bg-zinc-800 text-zinc-300"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="relative mb-3">
+          <i class="fa-solid fa-magnifying-glass absolute left-3 top-3 text-zinc-500 text-xs"></i>
+          <input type="text" id="category-drawer-search" placeholder="Buscar carpeta..." class="w-full rounded-xl border border-zinc-800 bg-[#1a1a1a] py-2.5 pl-8 pr-3 text-xs outline-none focus:border-[#ff5e00]">
+        </div>
+        <button type="button" id="category-all" class="mb-2 rounded-xl border border-zinc-800 bg-[#1a1a1a] px-3 py-3 text-left text-xs font-bold hover:border-[#ff5e00]">Todas las categorías</button>
+        <div id="category-drawer-list" class="flex-1 overflow-y-auto space-y-1.5 pb-6"></div>
+      </aside>
+    </div>
     <button id="account-close" class="mt-5 w-full rounded-xl bg-[#ff5500] py-3 font-bold">Cerrar (8)</button>
   </div>
 </div>
@@ -91,6 +108,9 @@ nav.fixed.bottom-0>button>span{display:block;width:100%;overflow:hidden;white-sp
           <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-zinc-500 text-xs"></i>
           <input type="text" id="home-search" placeholder="Buscar películas o series..." class="w-full bg-[#1a1a1a] rounded-xl pl-8 pr-3 py-1.5 text-xs outline-none focus:ring-1 focus:ring-[#ff5e00]">
         </div>
+        <button type="button" id="home-filter-btn" aria-label="Filtrar categorías" class="w-9 h-9 shrink-0 rounded-xl bg-[#1a1a1a] border border-zinc-800 text-zinc-300 hover:border-[#ff5e00] hover:text-[#ff5e00] flex items-center justify-center">
+          <i class="fa-solid fa-sliders"></i>
+        </button>
       </div>
       <div class="flex gap-5 text-xs font-bold">
         <button onclick="switchHomeSub('vod')" id="sub-vod" class="pb-1.5 border-b-2 border-[#ff5e00] text-white">PELÍCULAS</button>
