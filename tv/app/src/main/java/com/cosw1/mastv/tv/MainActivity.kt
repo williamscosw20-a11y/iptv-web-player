@@ -600,7 +600,7 @@ private fun TvFullscreenPlayer(
         if (controlsVisible) controlsVisible = false
     }
     LaunchedEffect(controlsVisible) {
-        if (controlsVisible) {
+        if (controlsVisible && activeCh != null) {
             withFrameNanos { }
             playFocus.requestFocus()
         }
@@ -617,7 +617,7 @@ private fun TvFullscreenPlayer(
                     return@onPreviewKeyEvent consumedKeys.remove(code)
                 }
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                if (controlsVisible) {
+                if (controlsVisible && activeCh != null) {
                     lastInteraction = System.currentTimeMillis()
                     return@onPreviewKeyEvent false
                 }
@@ -1014,10 +1014,6 @@ fun LiveTvScreen(
                 val item = arr.getJSONObject(it)
                 StreamItem(item.getString("stream_id"), item.getString("name"), item.optString("stream_icon", ""), categoryId = c.id)
             }
-            if (activeCh == null && channels.isNotEmpty()) {
-                val f = channels.first(); activeCh = f
-                onPlay(m3uMap[f.name.trim().lowercase()] ?: "$dns/live/$user/$pass/${f.id}")
-            }
         } catch (_: Exception) {}
     }
 
@@ -1029,7 +1025,13 @@ fun LiveTvScreen(
                 }
             },
         ) {
-            LivePlayerSurface(player, resizeMode, Modifier.fillMaxSize())
+            if (activeCh == null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("Selecciona un canal", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            } else {
+                LivePlayerSurface(player, resizeMode, Modifier.fillMaxSize())
+            }
             if (controlsVisible) {
             Text(
                 activeCh?.name ?: "MASTV EN VIVO",
@@ -1082,7 +1084,18 @@ fun LiveTvScreen(
             Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)
                 .pointerInput(fullscreen) { detectTapGestures { showLiveControls() } },
         ) {
-            LivePlayerSurface(player, resizeMode, Modifier.fillMaxSize())
+            if (activeCh == null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        "Selecciona un canal",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            } else {
+                LivePlayerSurface(player, resizeMode, Modifier.fillMaxSize())
+            }
             if (controlsVisible) {
             Text(activeCh?.name ?: "MASTV EN VIVO", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(10.dp).background(Color.Black.copy(0.6f), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 4.dp))
             Row(
