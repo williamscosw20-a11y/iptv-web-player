@@ -1,4 +1,3 @@
-@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.cosw1.mastv.tv
 
 import android.app.Activity

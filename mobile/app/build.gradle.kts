@@ -50,3 +50,9 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.4.0")
     implementation("io.coil-kt:coil-compose:2.6.0")
 }
+
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    compilerOptions {
+        freeCompilerArgs.add("-opt-in=androidx.compose.foundation.ExperimentalFoundationApi")
+    }
+}
