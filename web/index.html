@@ -8,7 +8,7 @@
 <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
 <style>
-body{background:#0b0b0b;color:#fff;font-family:system-ui,-apple-system,sans-serif}
+body{background:#0d0d0d;color:#fff;font-family:system-ui,-apple-system,sans-serif}
 .no-scrollbar::-webkit-scrollbar{display:none}
 .tab-active{color:#ff5e00}
 nav.fixed.bottom-0{display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
@@ -19,10 +19,10 @@ nav.fixed.bottom-0>button>span{display:block;width:100%;overflow:hidden;white-sp
 <body class="min-h-screen flex flex-col select-none">
 
 <!-- LOGIN NEGRO/NARANJA -->
-<div id="login-screen" class="flex-1 flex items-center justify-center p-5 bg-[#0b0b0b]">
+<div id="login-screen" class="flex-1 flex items-center justify-center p-5 bg-[#0d0d0d]">
   <div class="bg-[#141414] border border-zinc-800 p-7 rounded-3xl w-full max-w-sm shadow-2xl">
     <div class="text-center mb-6">
-      <div class="inline-flex items-center gap-2 bg-[#ff5e00] px-4 py-2 rounded-2xl mb-3 shadow-lg shadow-orange-600/30">
+      <div class="inline-flex items-center gap-2 bg-[#ff5500] px-4 py-2 rounded-2xl mb-3 shadow-lg shadow-orange-600/30">
         <i class="fa-solid fa-play text-white text-lg"></i>
         <span class="font-black text-xl tracking-wider italic">MASTV</span>
       </div>
@@ -31,7 +31,7 @@ nav.fixed.bottom-0>button>span{display:block;width:100%;overflow:hidden;white-sp
     <form id="login-form" class="space-y-4">
       <div>
         <label class="text-[11px] uppercase text-zinc-400 font-bold">Servidor</label>
-        <select id="server" class="w-full mt-1 bg-[#1e1e1e] border border-zinc-700 rounded-xl px-3.5 py-3 text-sm outline-none focus:border-[#ff5e00]">
+        <select id="server" class="w-full mt-1 bg-[#1e1e1e] border border-zinc-700 rounded-xl px-3.5 py-3 text-sm outline-none focus:border-[#ff5500]">
           <option value="srv1">Mas tv</option>
           <option value="srv2">GX MAX</option>
           <option value="srv3">ZONA TV</option>
@@ -39,19 +39,41 @@ nav.fixed.bottom-0>button>span{display:block;width:100%;overflow:hidden;white-sp
       </div>
       <div>
         <label class="text-[11px] uppercase text-zinc-400 font-bold">Usuario</label>
-        <input type="text" id="username" placeholder="Usuario" required class="w-full mt-1 bg-[#1e1e1e] border border-zinc-700 rounded-xl px-3.5 py-3 text-sm outline-none focus:border-[#ff5e00]">
+        <input type="text" id="username" placeholder="Usuario" required class="w-full mt-1 bg-[#1e1e1e] border border-zinc-700 rounded-xl px-3.5 py-3 text-sm outline-none focus:border-[#ff5500]">
       </div>
       <div>
         <label class="text-[11px] uppercase text-zinc-400 font-bold">Contraseña</label>
         <div class="relative mt-1">
-          <input type="password" id="password" placeholder="••••••••" required class="w-full bg-[#1e1e1e] border border-zinc-700 rounded-xl px-3.5 py-3 pr-10 text-sm outline-none focus:border-[#ff5e00]">
+          <input type="password" id="password" placeholder="••••••••" required class="w-full bg-[#1e1e1e] border border-zinc-700 rounded-xl px-3.5 py-3 pr-10 text-sm outline-none focus:border-[#ff5500]">
           <button type="button" id="toggle-pass" class="absolute right-3 top-3.5 text-zinc-400"><i class="fa-solid fa-eye"></i></button>
         </div>
       </div>
-      <label class="flex items-center gap-2 text-xs text-zinc-400"><input type="checkbox" id="remember-me" checked class="accent-[#ff5e00]"> Recordar mis datos</label>
+      <label class="flex items-center gap-2 text-xs text-zinc-400"><input type="checkbox" id="remember-me" checked class="accent-[#ff5500]"> Recordar mis datos</label>
       <p id="login-error" class="text-red-400 text-xs text-center bg-red-950/60 py-2 rounded-lg hidden"></p>
-      <button type="submit" id="btn-login" class="w-full bg-[#ff5e00] hover:bg-orange-500 text-white font-bold py-3.5 rounded-xl uppercase tracking-wider text-sm shadow-lg shadow-orange-600/25">Entrar</button>
+      <button type="submit" id="btn-login" class="w-full bg-[#ff5500] hover:bg-orange-500 text-white font-bold py-3.5 rounded-xl uppercase tracking-wider text-sm shadow-lg shadow-orange-600/25">Entrar</button>
     </form>
+  </div>
+</div>
+
+<div id="sync-screen" class="hidden fixed inset-0 z-40 bg-[#0d0d0d] flex-col items-center justify-center p-8">
+  <div class="bg-[#ff5500] px-6 py-2.5 rounded-2xl mb-8 shadow-lg shadow-orange-600/30 font-black text-2xl italic tracking-wider">MASTV</div>
+  <div class="w-full max-w-sm bg-zinc-800 rounded-full h-2 overflow-hidden">
+    <div id="sync-progress" class="h-full bg-[#ff5500] transition-all duration-500" style="width:8%"></div>
+  </div>
+  <p id="sync-message" class="mt-5 text-sm font-bold text-white" aria-live="polite">Descargando categorías...</p>
+</div>
+
+<div id="account-modal" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-5" role="dialog" aria-modal="true" aria-labelledby="account-title">
+  <div class="w-full max-w-sm rounded-2xl border border-zinc-700 bg-[#141414] p-5 shadow-2xl">
+    <h2 id="account-title" class="text-lg font-black">Estado de cuenta</h2>
+    <div class="mt-4 space-y-3 text-sm">
+      <p>Usuario: <b id="modal-username"></b></p>
+      <p>Tipo: <b id="modal-type" class="text-[#ff5500]"></b></p>
+      <div class="flex items-center gap-2"><p id="modal-expiration"></p><span id="modal-expiring-today" class="hidden rounded-full bg-[#ff5500] px-2 py-1 text-[10px] font-black">Vence hoy</span></div>
+      <p>Conexiones: <b id="modal-connections"></b> en uso</p>
+      <p id="modal-warning" class="text-xs text-zinc-400"></p>
+    </div>
+    <button id="account-close" class="mt-5 w-full rounded-xl bg-[#ff5500] py-3 font-bold">Cerrar (8)</button>
   </div>
 </div>
 
