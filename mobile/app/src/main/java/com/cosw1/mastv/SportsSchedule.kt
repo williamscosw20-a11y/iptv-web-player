@@ -245,6 +245,7 @@ fun SportsScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableStateOf("HORARIO") }
     var selectedDay by remember { mutableIntStateOf(0) }
+    var selectedMatch by remember { mutableStateOf<ScheduledSportEvent?>(null) }
     var reminders by remember {
         mutableStateOf(reminderPrefs.getStringSet(SPORTS_REMINDERS_KEY, emptySet()).orEmpty().toSet())
     }
@@ -411,7 +412,18 @@ fun SportsScreen(
                 }
             }
         }
-        when {
+        if (selectedMatch != null) {
+            val match = selectedMatch!!
+            val channels = events.filter {
+                it.title == match.title && kotlin.math.abs(it.startUtc - match.startUtc) < 60 * 60 * 1000
+            }.map(ScheduledSportEvent::channel).distinctBy(StreamItem::id)
+            val channelsToShow = if (channels.isEmpty()) listOf(match.channel) else channels
+            SportMatchDetail(match, channelsToShow, timeFormat) {
+                selectedMatch = null
+            } { channel ->
+                onSelectMatch(channel)
+            }
+        } else when {
             loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = OrangeMain)
             }
@@ -456,7 +468,14 @@ fun SportsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(league, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            Text("${leagueEvents.size}", color = OrangeMain, fontWeight = FontWeight.Black)
+                            val liveCount = leagueEvents.count { event ->
+                                event.endUtc?.let { event.startUtc <= now && it > now } == true
+                            }
+                            Text(
+                                if (liveCount > 0) "$liveCount EN VIVO" else "${leagueEvents.size}",
+                                color = if (liveCount > 0) Color(0xFF4ADE80) else OrangeMain,
+                                fontWeight = FontWeight.Black,
+                            )
                             Icon(
                                 if (league in expandedLeagues) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                                 contentDescription = null,
@@ -470,6 +489,7 @@ fun SportsScreen(
                                 event, reminders, now, timeFormat, reminderPrefs, context,
                                 requestPermission = { permission -> permissionLauncher.launch(permission) },
                                 onRemindersChanged = { reminders = it },
+                                onOpenDetail = { selectedMatch = event },
                             ) {
                                 onSelectMatch(event.channel)
                             }
@@ -478,7 +498,7 @@ fun SportsScreen(
                 }
             }
             visibleEvents.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No hay eventos programados para este día.", color = Color.Gray)
+                Text("No hay partidos este día", color = Color.Gray)
             }
             else -> LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -489,6 +509,7 @@ fun SportsScreen(
                         event, reminders, now, timeFormat, reminderPrefs, context,
                         requestPermission = { permission -> permissionLauncher.launch(permission) },
                         onRemindersChanged = { reminders = it },
+                        onOpenDetail = { selectedMatch = event },
                     ) {
                         onSelectMatch(event.channel)
                     }
@@ -508,43 +529,57 @@ private fun SportEventRow(
     context: Context,
     requestPermission: (String) -> Unit,
     onRemindersChanged: (Set<String>) -> Unit,
+    onOpenDetail: () -> Unit,
     onPlay: () -> Unit,
 ) {
     val isLive = event.endUtc?.let { event.startUtc <= now && it > now } == true
     val isFinished = event.endUtc?.let { it <= now } == true
     val reminded = event.id in reminders
+    val elapsedMinutes = if (isLive) ((now - event.startUtc) / 60000).toInt().coerceAtLeast(1) else 0
+    val today = dateKey(now)
+    val eventKey = dateKey(event.startUtc)
+    val tomorrow = Calendar.getInstance().apply { timeInMillis = now; add(Calendar.DAY_OF_YEAR, 1) }.let { dateKey(it.timeInMillis) }
+    val timeLabel = when {
+        eventKey == today -> "Hoy ${timeFormat.format(Date(event.startUtc))}"
+        eventKey == tomorrow -> "Mañana ${timeFormat.format(Date(event.startUtc))}"
+        else -> timeFormat.format(Date(event.startUtc))
+    }
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp)
             .background(CardDark, RoundedCornerShape(12.dp))
+            .clickable(onClick = onOpenDetail)
             .padding(horizontal = 6.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.width(62.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 when {
-                    isLive -> "EN VIVO"
+                    isLive -> "EN VIVO $elapsedMinutes'"
                     isFinished -> "FINALIZADO"
-                    else -> "PROGRAMADO"
+                    else -> timeLabel
                 },
                 color = if (isLive) Color(0xFF4ADE80) else if (isFinished) Color.Gray else OrangeMain,
                 fontSize = 8.sp,
                 fontWeight = FontWeight.Black,
                 maxLines = 1,
             )
-            Text(timeFormat.format(Date(event.startUtc)), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
         Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (event.channel.icon.isNotBlank()) {
-                    AsyncImage(
-                        model = event.channel.icon,
-                        contentDescription = null,
-                        modifier = Modifier.size(28.dp).clip(RoundedCornerShape(5.dp)),
-                    )
-                    Spacer(Modifier.width(6.dp))
+                val teams = event.title.split(Regex("\\s+(?:vs\\.?|v\\.?|contra|[-–—])\\s+", RegexOption.IGNORE_CASE), limit = 2)
+                val first = teams.firstOrNull()?.trim().orEmpty()
+                val second = teams.getOrNull(1)?.trim().orEmpty()
+                if (second.isNotBlank()) {
+                    Box(Modifier.size(26.dp).clip(CircleShape).background(Color(0xFF27272A)), contentAlignment = Alignment.Center) {
+                        Text(first.take(2).uppercase(Locale.ROOT), color = Color.LightGray, fontSize = 8.sp, fontWeight = FontWeight.Black)
+                    }
+                    Spacer(Modifier.width(5.dp))
+                } else if (event.channel.icon.isNotBlank()) {
+                    AsyncImage(model = event.channel.icon, contentDescription = null, modifier = Modifier.size(26.dp).clip(CircleShape))
+                    Spacer(Modifier.width(5.dp))
                 }
                 Text(
-                    event.title,
+                    if (second.isNotBlank()) "$first  vs  $second" else event.title,
                     color = Color.White,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
@@ -583,6 +618,66 @@ private fun SportEventRow(
         }
         IconButton(onClick = onPlay, modifier = Modifier.size(38.dp).clip(CircleShape).background(OrangeMain)) {
             Icon(Icons.Default.PlayArrow, contentDescription = "Reproducir evento", tint = Color.White)
+        }
+    }
+
+    @Composable
+    private fun SportMatchDetail(
+        event: ScheduledSportEvent,
+        channels: List<StreamItem>,
+        timeFormat: SimpleDateFormat,
+        onClose: () -> Unit,
+        onPlay: (StreamItem) -> Unit,
+    ) {
+        val teams = event.title.split(Regex("\\s+(?:vs\\.?|v\\.?|contra|[-–—])\\s+", RegexOption.IGNORE_CASE), limit = 2)
+        Column(
+            Modifier.fillMaxSize().background(BgDark).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose, modifier = Modifier.size(38.dp).clip(CircleShape).background(CardDark)) {
+                    Icon(Icons.Default.ExpandLess, contentDescription = "Cerrar detalle", tint = Color.White)
+                }
+                Spacer(Modifier.width(8.dp))
+                Text("DÓNDE VERLO", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black)
+            }
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardDark).padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(event.league.uppercase(Locale.ROOT), color = OrangeMain, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                Spacer(Modifier.height(8.dp))
+                if (teams.size == 2) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
+                        listOf(teams[0].trim(), teams[1].trim()).forEachIndexed { index, team ->
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(Modifier.size(48.dp).clip(CircleShape).background(Color(0xFF27272A)), contentAlignment = Alignment.Center) {
+                                    Text(team.take(2).uppercase(Locale.ROOT), color = Color.White, fontWeight = FontWeight.Black)
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(team, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+                            }
+                            if (index == 0) Text("vs", color = Color.Gray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    Text(event.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black)
+                }
+                Text(timeFormat.format(Date(event.startUtc)), color = Color.Gray, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
+            }
+            Text("CANALES DISPONIBLES", color = Color.Gray, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(channels, key = StreamItem::id) { channel ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(OrangeMain)
+                            .clickable { onPlay(channel) }.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(channel.name.uppercase(Locale.ROOT), color = Color.White, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
+                        Icon(Icons.Default.PlayArrow, contentDescription = "Reproducir ${channel.name}", tint = Color.White)
+                    }
+                }
+            }
         }
     }
 }
