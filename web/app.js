@@ -713,39 +713,98 @@ function matchRowHtml(event, reminders) {
     const isLive = Number.isFinite(event.end) && event.start <= now && event.end > now;
     const isFinished = Number.isFinite(event.end) && event.end <= now;
     const badge = isLive
-        ? `<span class="bg-emerald-950 text-emerald-400 border border-emerald-800/60 text-[9px] font-black px-1.5 py-0.5 rounded uppercase">EN VIVO</span>`
+        ? `<span class="bg-emerald-950 text-emerald-400 border border-emerald-800/60 text-[9px] font-black px-1.5 py-0.5 rounded uppercase">EN VIVO ${Math.max(1, Math.floor((now - event.start) / 60000))}'</span>`
         : isFinished
             ? `<span class="text-zinc-500 text-[10px] font-bold">Finalizado</span>`
-            : `<span class="text-[#ff5e00] text-[10px] font-bold">Programado</span>`;
-    const time = new Intl.DateTimeFormat("es-ES", { hour: "2-digit", minute: "2-digit" }).format(event.start);
+            : (() => {
+                const today = new Date();
+                const eventDate = new Date(event.start);
+                const tomorrow = new Date(today);
+                tomorrow.setDate(today.getDate() + 1);
+                const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+                const time = new Intl.DateTimeFormat("es-ES", { hour: "2-digit", minute: "2-digit" }).format(event.start);
+                const dayLabel = sameDay(eventDate, today) ? "Hoy" : sameDay(eventDate, tomorrow) ? "Mañana" : new Intl.DateTimeFormat("es-ES", { weekday: "short", day: "2-digit", month: "2-digit" }).format(event.start);
+                return `<span class="text-[#ff5e00] text-[10px] font-bold">${dayLabel} ${time}</span>`;
+            })();
     const matchup = event.title.split(/\s+(?:vs\.?|v\.?|contra|[-–—])\s+/i);
-    const logo = event.logo
-        ? `<img src="${escapeHtml(event.logo)}" alt="" onerror="this.style.display='none'" class="w-7 h-7 object-contain rounded shrink-0">`
-        : "";
     const eventIndex = sportsMatches.indexOf(event);
     const center = matchup.length > 1
-        ? `<div class="flex items-center justify-center gap-1.5 text-xs font-bold text-white min-w-0">${logo}<span class="truncate">${escapeHtml(matchup[0])}</span><span class="text-zinc-500 text-[10px] shrink-0">vs</span><span class="truncate">${escapeHtml(matchup.slice(1).join(" vs "))}</span></div>`
-        : `<div class="flex items-center justify-center gap-2 text-xs font-extrabold text-white min-w-0">${logo}<span class="truncate">${escapeHtml(event.title)}</span></div>`;
+        ? `<div class="flex items-center justify-center gap-2 text-xs font-bold text-white min-w-0">
+             <span class="w-7 h-7 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center text-[9px] text-zinc-300 shrink-0">${escapeHtml(matchup[0].trim().slice(0, 2).toUpperCase())}</span>
+             <span class="truncate">${escapeHtml(matchup[0])}</span>
+             <span class="text-zinc-500 text-[10px] shrink-0">vs</span>
+             <span class="truncate">${escapeHtml(matchup.slice(1).join(" vs "))}</span>
+             <span class="w-7 h-7 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center text-[9px] text-zinc-300 shrink-0">${escapeHtml(matchup[1].trim().slice(0, 2).toUpperCase())}</span>
+           </div>`
+        : `<div class="flex items-center justify-center gap-2 text-xs font-extrabold text-white min-w-0">
+             ${event.logo ? `<img src="${escapeHtml(event.logo)}" alt="" onerror="this.style.display='none'" class="w-7 h-7 object-contain rounded-full shrink-0">` : ""}
+             <span class="truncate">${escapeHtml(event.title)}</span>
+           </div>`;
     return `
       <div class="py-3 px-1 flex items-center justify-between gap-2 hover:bg-zinc-900/60 transition">
-        <div class="w-16 text-center shrink-0">
-          ${badge}
-          <span class="block text-xs font-bold text-zinc-300 mt-1">${time}</span>
-        </div>
-        <div class="flex-1 text-center min-w-0">
-          ${center}
-          <span class="block text-[10px] text-zinc-500 mt-0.5 truncate">${escapeHtml(event.league)} · ${escapeHtml(event.ch.name)}</span>
-        </div>
+        <button type="button" onclick="openSportDetail(${eventIndex})" class="flex-1 flex items-center gap-2 min-w-0 text-left">
+          <div class="w-16 text-center shrink-0">${badge}</div>
+          <div class="flex-1 text-center min-w-0">
+            ${center}
+            <span class="block text-[10px] text-zinc-500 mt-0.5 truncate">${escapeHtml(event.league)} · ${escapeHtml(event.ch.name)}</span>
+          </div>
+        </button>
         <button type="button" onclick="toggleSportReminder(${eventIndex},this)" aria-label="Recordatorio de ${escapeHtml(event.title)}" aria-pressed="${reminded}" title="${reminded ? "Desactivar" : "Activar"} recordatorio" class="w-8 h-8 text-center ${reminded ? "text-[#ff5e00]" : "text-zinc-500"} hover:text-[#ff5e00] shrink-0"><i class="fa-regular fa-bell"></i></button>
-        <button type="button" onclick="openSportMatch(${Number(event.ch.stream_id)})" aria-label="Reproducir ${escapeHtml(event.title)}" class="w-8 h-8 rounded-full bg-[#ff5e00] text-white flex items-center justify-center shrink-0 shadow shadow-orange-950/50">
-          <svg class="w-3.5 h-3.5 ml-0.5" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        <button type="button" onclick="openSportMatch(${eventIndex})" aria-label="Reproducir ${escapeHtml(event.title)}" class="w-8 h-8 rounded-full bg-[#ff5e00] text-white flex items-center justify-center shrink-0 shadow shadow-orange-950/50">
+            <svg class="w-3.5 h-3.5 ml-0.5" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
         </button>
       </div>`;
 }
 
-function openSportMatch(streamId) {
-    const found = sportsMatches.find(m => m.ch.stream_id == streamId);
+function openSportMatch(eventIndex) {
+    const found = sportsMatches[eventIndex];
     if (found) { switchTab("vivo"); playLive(found.ch); }
+}
+
+function channelsForSportEvent(event) {
+    const titleKey = String(event.title).toLowerCase().replace(/\s+/g, " ").trim();
+    const matches = sportsMatches.filter(match =>
+        String(match.title).toLowerCase().replace(/\s+/g, " ").trim() === titleKey &&
+        Math.abs(match.start - event.start) < 3600000
+    );
+    const channels = new Map();
+    channels.set(String(event.ch.stream_id), event.ch);
+    matches.forEach(match => channels.set(String(match.ch.stream_id), match.ch));
+    return [...channels.values()];
+}
+
+function openSportDetail(eventIndex) {
+    const event = sportsMatches[eventIndex];
+    if (!event) return;
+    const channels = channelsForSportEvent(event);
+    document.getElementById("modal-title").textContent = event.title;
+    document.getElementById("modal-body").innerHTML = `
+      <div class="space-y-4">
+        <div class="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4">
+          <p class="text-[10px] font-black uppercase tracking-widest text-[#ff5e00]">${escapeHtml(event.league)}</p>
+          <p class="mt-2 text-lg font-black text-white">${escapeHtml(event.title)}</p>
+        </div>
+        <div>
+          <h4 class="mb-2 text-xs font-black uppercase tracking-wide text-zinc-300">DÓNDE VERLO</h4>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            ${channels.map((channel, channelIndex) => `
+              <button type="button" onclick="playSportChannel(${eventIndex},${channelIndex})" class="rounded-xl bg-[#ff5e00] hover:bg-orange-500 px-3 py-3 text-left text-xs font-black text-white flex items-center justify-between">
+                <span>${escapeHtml(channel.name)}</span><i class="fa-solid fa-play"></i>
+              </button>`).join("")}
+          </div>
+        </div>
+      </div>`;
+    document.getElementById("media-modal").classList.remove("hidden");
+}
+
+function playSportChannel(eventIndex, channelIndex) {
+    const event = sportsMatches[eventIndex];
+    if (!event) return;
+    const channel = channelsForSportEvent(event)[channelIndex];
+    if (!channel) return;
+    closeMediaModal();
+    switchTab("vivo");
+    playLive(channel);
 }
 
 function renderSportsView() {
@@ -756,6 +815,9 @@ function renderSportsView() {
         const groups = {};
         sportsMatches.forEach(m => { (groups[m.league] = groups[m.league] || []).push(m); });
         box.innerHTML = Object.entries(groups).map(([lg, items], idx) => {
+            const liveCount = items.filter(item =>
+                Number.isFinite(item.end) && item.start <= Date.now() && item.end > Date.now()
+            ).length;
             return `
             <div class="py-2 border-none">
               <div role="button" tabindex="0" onclick="document.getElementById('lg-body-${idx}').classList.toggle('hidden')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}" class="bg-[#18110c] border border-[#ff5e00]/60 rounded-2xl px-3.5 py-3 flex items-center justify-between cursor-pointer">
@@ -764,7 +826,9 @@ function renderSportsView() {
                   <span class="font-extrabold text-xs text-white truncate">${escapeHtml(lg)}</span>
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
-                  <span class="text-zinc-400 text-[9px] font-bold">${items.length} EVENTOS</span>
+                  ${liveCount > 0
+                    ? `<span class="rounded-full bg-emerald-950 px-2 py-1 text-[9px] font-black text-emerald-400">${liveCount} EN VIVO</span>`
+                    : `<span class="text-zinc-400 text-[9px] font-bold">${items.length} EVENTOS</span>`}
                   <span class="text-[#ff5e00] text-xs">▼</span>
                 </div>
               </div>
@@ -776,7 +840,7 @@ function renderSportsView() {
         const events = sportsMatches.filter(event => eventDateKey(event.start) === dayKey);
         box.innerHTML = events.length
             ? events.sort((a, b) => a.start - b.start).map(event => matchRowHtml(event, reminders)).join("")
-            : "<p class=\"text-center text-zinc-500 text-xs py-8\">No hay eventos programados para este día.</p>";
+            : "<p class=\"text-center text-zinc-500 text-xs py-8\">No hay partidos este día</p>";
     } else {
         box.innerHTML = [...sportsMatches].sort((a, b) => a.start - b.start).map(event => matchRowHtml(event, reminders)).join("");
     }
