@@ -5,6 +5,7 @@ import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
@@ -59,13 +60,14 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.*
 
-val OrangeMain = Color(0xFFFF5E00)
-val BgDark = Color(0xFF0B0B0B)
+val OrangeMain = Color(0xFFFF5500)
+val BgDark = Color(0xFF0D0D0D)
 val CardDark = Color(0xFF141414)
 
 data class ServerOption(val name: String, val url: String)
@@ -176,6 +178,23 @@ suspend fun fetchText(urlStr: String, timeoutMs: Int = 12000): String = withCont
     conn.inputStream.bufferedReader().use { it.readText() }
 }
 
+suspend fun drainResponse(urlStr: String, timeoutMs: Int = 12000) = withContext(Dispatchers.IO) {
+    val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+        setRequestProperty("User-Agent", "IPTVSmartersPlayer/1.0")
+        connectTimeout = timeoutMs
+        readTimeout = timeoutMs
+    }
+    try {
+        if (conn.responseCode !in 200..299) throw IOException("HTTP ${conn.responseCode}")
+        conn.inputStream.use { input ->
+            val buffer = ByteArray(8192)
+            while (input.read(buffer) != -1) Unit
+        }
+    } finally {
+        conn.disconnect()
+    }
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 fun MastvMobileApp() {
@@ -199,8 +218,13 @@ fun MastvMobileApp() {
     var password by remember { mutableStateOf(prefs.getString("pass", "") ?: "") }
     var restoringSession by remember { mutableStateOf(username.isNotBlank() && password.isNotBlank()) }
     var expText by remember { mutableStateOf("--/--/----") }
+    var accountType by remember { mutableStateOf("PREMIUM") }
+    var expiresToday by remember { mutableStateOf(false) }
     var daysLeft by remember { mutableStateOf("--") }
     var consText by remember { mutableStateOf("0/1") }
+    var showAccountDialog by remember { mutableStateOf(false) }
+    var accountDialogSeconds by remember { mutableIntStateOf(8) }
+    var syncMessage by remember { mutableStateOf("Descargando categorías...") }
     var currentTab by remember { mutableIntStateOf(0) }
     var m3uMap by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var fullscreenVideo by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -221,18 +245,29 @@ fun MastvMobileApp() {
         if (username.isNotBlank() && password.isNotBlank()) {
             try {
                 val response = fetchText(
-                    "${selectedServer.url}/player_api.php?username=${username.trim()}&password=${password.trim()}",
+                    Uri.parse("${selectedServer.url}/player_api.php").buildUpon()
+                        .appendQueryParameter("username", username.trim())
+                        .appendQueryParameter("password", password.trim())
+                        .build().toString(),
                     5000,
                 )
                 val info = JSONObject(response).optJSONObject("user_info")
                 if (info?.optInt("auth") == 1) {
                     consText = "${info.optString("active_cons", "0")}/${info.optString("max_connections", "1")}"
+                    accountType = if (info.optString("is_trial") == "1") "DEMO" else "PREMIUM"
                     val exp = info.optLong("exp_date", 0L)
                     if (exp > 0) {
-                        expText = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date(exp * 1000))
+                        val expiration = Date(exp * 1000)
+                        expText = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(expiration)
+                        expiresToday = SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(expiration) ==
+                            SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date())
                         daysLeft = maxOf(0, ((exp * 1000 - System.currentTimeMillis()) / 86400000L)).toString()
+                    } else {
+                        expText = "Ilimitado"
+                        daysLeft = "∞"
                     }
                     loggedIn = true
+                    showAccountDialog = true
                 }
             } catch (_: Exception) {
                 // Retain credentials and show login if the server is temporarily unavailable.
@@ -275,6 +310,27 @@ fun MastvMobileApp() {
         var showPass by remember { mutableStateOf(false) }
         var expandedSrv by remember { mutableStateOf(false) }
 
+        if (loading) {
+            Column(
+                Modifier.fillMaxSize().background(BgDark).padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Box(Modifier.background(OrangeMain, RoundedCornerShape(18.dp)).padding(horizontal = 24.dp, vertical = 10.dp)) {
+                    Text("MASTV", fontSize = 28.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic, color = Color.White)
+                }
+                Spacer(Modifier.height(28.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = OrangeMain,
+                    trackColor = Color(0xFF292929),
+                )
+                Spacer(Modifier.height(18.dp))
+                Text(syncMessage, color = Color.White, fontWeight = FontWeight.Bold)
+            }
+            return
+        }
+
         Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Box(Modifier.background(OrangeMain, RoundedCornerShape(18.dp)).padding(horizontal = 24.dp, vertical = 10.dp)) {
                 Text("MASTV", fontSize = 28.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic, color = Color.White)
@@ -288,7 +344,7 @@ fun MastvMobileApp() {
                     }
                 }
                 DropdownMenu(expanded = expandedSrv, onDismissRequest = { expandedSrv = false }, modifier = Modifier.background(CardDark)) {
-                    servers.forEach { srv -> DropdownMenuItem(text = { Text(srv.name, color = Color.White) }, onClick = { selectedServer = srv; expandedSrv = false }) }
+                    servers.forEach { srv -> DropdownMenuItem(text = { Text(srv.name, color = Color.White) }, onClick = { selectedServer = srv; prefs.edit().putString("server_url", srv.url).apply(); expandedSrv = false }) }
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -302,18 +358,53 @@ fun MastvMobileApp() {
                     scope.launch {
                         loading = true; errorMsg = null
                         try {
-                            val res = fetchText("${selectedServer.url}/player_api.php?username=${username.trim()}&password=${password.trim()}")
+                            val cleanUser = username.trim()
+                            val cleanPass = password.trim()
+                            val authUrl = Uri.parse("${selectedServer.url}/player_api.php").buildUpon()
+                                .appendQueryParameter("username", cleanUser)
+                                .appendQueryParameter("password", cleanPass)
+                                .build().toString()
+                            val res = fetchText(authUrl)
                             val info = JSONObject(res).getJSONObject("user_info")
                             if (info.optInt("auth") == 1) {
                                 prefs.edit()
-                                    .putString("user", username.trim())
-                                    .putString("pass", password.trim())
+                                    .putString("user", cleanUser)
+                                    .putString("pass", cleanPass)
                                     .putString("server_url", selectedServer.url)
                                     .apply()
                                 consText = "${info.optString("active_cons", "0")}/${info.optString("max_connections", "1")}"
+                                accountType = if (info.optString("is_trial") == "1") "DEMO" else "PREMIUM"
                                 val exp = info.optLong("exp_date", 0L)
-                                if (exp > 0) { expText = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date(exp * 1000)); daysLeft = maxOf(0, ((exp * 1000 - System.currentTimeMillis()) / 86400000L)).toString() }
+                                if (exp > 0) {
+                                    val expiration = Date(exp * 1000)
+                                    expText = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(expiration)
+                                    expiresToday = SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(expiration) ==
+                                        SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date())
+                                    daysLeft = maxOf(0, ((exp * 1000 - System.currentTimeMillis()) / 86400000L)).toString()
+                                } else {
+                                    expText = "Ilimitado"
+                                    expiresToday = false
+                                }
+                                suspend fun sync(action: String) {
+                                    val url = Uri.parse("${selectedServer.url}/player_api.php").buildUpon()
+                                        .appendQueryParameter("username", cleanUser)
+                                        .appendQueryParameter("password", cleanPass)
+                                        .appendQueryParameter("action", action)
+                                        .build().toString()
+                                    drainResponse(url)
+                                }
+                                syncMessage = "Descargando categorías..."
+                                sync("get_vod_categories")
+                                sync("get_series_categories")
+                                sync("get_live_categories")
+                                syncMessage = "Descargando películas..."
+                                sync("get_vod_streams")
+                                syncMessage = "Descargando series..."
+                                sync("get_series")
+                                syncMessage = "Descargando canales en vivo..."
+                                sync("get_live_streams")
                                 loggedIn = true
+                                showAccountDialog = true
                                 launch {
                                     try {
                                         val m3u = fetchText("${selectedServer.url}/playlist/${username.trim()}/${password.trim()}/m3u")
@@ -328,7 +419,7 @@ fun MastvMobileApp() {
                     }
                 },
                 enabled = !loading && username.isNotBlank() && password.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = OrangeMain), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(52.dp)
-            ) { Text(if (loading) "Conectando..." else "Iniciar Sesión", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White) }
+            ) { Text("Iniciar Sesión", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White) }
         }
         return
     }
@@ -414,12 +505,82 @@ fun MastvMobileApp() {
                     exoPlayer.stop()
                     apiCache.clear()
                     catalogCache.clear()
-                    prefs.edit().remove("user").remove("pass").remove("server_url").apply()
+                    prefs.edit().remove("user").remove("pass").apply()
                     loggedIn = false
                 }
             }
         }
     }
+    if (showAccountDialog) {
+        LaunchedEffect(showAccountDialog) {
+            accountDialogSeconds = 8
+            while (accountDialogSeconds > 0 && showAccountDialog) {
+                delay(1000)
+                accountDialogSeconds--
+            }
+            showAccountDialog = false
+        }
+        AccountStatusDialog(
+            username = username,
+            accountType = accountType,
+            expiration = expText,
+            expiresToday = expiresToday,
+            connections = consText,
+            daysLeft = daysLeft,
+            seconds = accountDialogSeconds,
+            onClose = { showAccountDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun AccountStatusDialog(
+    username: String,
+    accountType: String,
+    expiration: String,
+    expiresToday: Boolean,
+    connections: String,
+    daysLeft: String,
+    seconds: Int,
+    onClose: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = CardDark,
+        title = { Text("Estado de cuenta", color = Color.White, fontWeight = FontWeight.Black) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Usuario: $username", color = Color.White)
+                Text("Tipo: $accountType", color = OrangeMain, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Vence: $expiration", color = Color.LightGray)
+                    if (expiresToday) {
+                        Text(
+                            "Vence hoy",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.background(OrangeMain, RoundedCornerShape(50))
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+                Text("Conexiones: $connections en uso", color = Color.LightGray)
+                Text(
+                    if (daysLeft == "0") "Tu cuenta vence hoy. Renueva para evitar interrupciones."
+                    else if (daysLeft != "--" && daysLeft != "∞") "Tu cuenta vence en $daysLeft días."
+                    else "Tu cuenta no tiene fecha de vencimiento.",
+                    color = Color.Gray,
+                    fontSize = 12.sp,
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onClose, colors = ButtonDefaults.buttonColors(containerColor = OrangeMain)) {
+                Text("Cerrar ($seconds)", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        },
+    )
 }
 
 @Composable

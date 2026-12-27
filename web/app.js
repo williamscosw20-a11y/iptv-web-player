@@ -27,10 +27,18 @@ const platformBrands = [
 
 window.addEventListener('DOMContentLoaded', () => {
     const s = JSON.parse(localStorage.getItem('iptv_creds') || 'null');
+    const savedServer = localStorage.getItem('iptv_server') || s?.server;
+    if (savedServer && document.querySelector(`#server option[value="${CSS.escape(savedServer)}"]`)) {
+        document.getElementById('server').value = savedServer;
+    }
     if (s) {
         document.getElementById('username').value = s.username || '';
         document.getElementById('password').value = s.password || '';
     }
+});
+
+document.getElementById('server').addEventListener('change', (event) => {
+    localStorage.setItem('iptv_server', event.target.value);
 });
 
 document.getElementById('toggle-pass').onclick = () => {
@@ -52,29 +60,113 @@ async function callApi(params = {}) {
     return data;
 }
 
+async function drainApi(params = {}) {
+    const fd = new FormData();
+    fd.append('server', session.server);
+    fd.append('username', session.username);
+    fd.append('password', session.password);
+    for (const key in params) fd.append(key, params[key]);
+    const response = await fetch('api.php', { method: 'POST', body: fd });
+    if (!response.ok) throw new Error(`Error HTTP ${response.status}`);
+    if (!response.body?.getReader) {
+        const result = await response.json();
+        if (result.error) throw new Error(result.error);
+        return;
+    }
+    const reader = response.body.getReader();
+    while (!(await reader.read()).done) {
+        // Consume each chunk without materializing large catalogs in memory.
+    }
+}
+
 document.getElementById('login-form').onsubmit = async (e) => {
     e.preventDefault();
     const err = document.getElementById('login-error'), btn = document.getElementById('btn-login');
     err.classList.add('hidden'); btn.textContent = 'Entrando...'; btn.disabled = true;
     session.server = document.getElementById('server').value;
+    localStorage.setItem('iptv_server', session.server);
     session.username = document.getElementById('username').value.trim();
     session.password = document.getElementById('password').value.trim();
     try {
         const data = await callApi();
         if (data.user_info && data.user_info.auth == 1) {
             session.dns = data.stream_base; session.info = data.user_info;
+            const syncScreen = document.getElementById('sync-screen');
+            syncScreen.classList.remove('hidden');
+            syncScreen.classList.add('flex');
+            const syncSteps = [
+                { label: 'Descargando categorías...', actions: ['get_vod_categories', 'get_series_categories', 'get_live_categories'] },
+                { label: 'Descargando películas...', actions: ['get_vod_streams'] },
+                { label: 'Descargando series...', actions: ['get_series'] },
+                { label: 'Descargando canales en vivo...', actions: ['get_live_streams'] },
+            ];
+            for (const [index, step] of syncSteps.entries()) {
+                document.getElementById('sync-message').textContent = step.label;
+                document.getElementById('sync-progress').style.width = `${8 + ((index + 1) * 23)}%`;
+                for (const action of step.actions) {
+                    await drainApi({ action });
+                }
+            }
             if (document.getElementById('remember-me').checked) {
-                localStorage.setItem('iptv_creds', JSON.stringify({ username: session.username, password: session.password }));
+                localStorage.setItem('iptv_creds', JSON.stringify({
+                    username: session.username,
+                    password: session.password,
+                    server: session.server,
+                }));
             }
             fillAccountCard();
+            showAccountStatus();
             document.getElementById('login-screen').classList.add('hidden');
             document.getElementById('app-screen').classList.remove('hidden');
+            syncScreen.classList.add('hidden');
+            syncScreen.classList.remove('flex');
             switchHomeSub('vod');
         } else throw new Error(data.error || 'Usuario o contraseña incorrectos');
     } catch (ex) {
         err.textContent = ex.message; err.classList.remove('hidden');
+        const syncScreen = document.getElementById('sync-screen');
+        syncScreen.classList.add('hidden');
+        syncScreen.classList.remove('flex');
     } finally { btn.textContent = 'Entrar'; btn.disabled = false; }
 };
+
+function showAccountStatus() {
+    const info = session.info;
+    const modal = document.getElementById('account-modal');
+    const expSeconds = Number(info.exp_date);
+    const expiresAt = expSeconds > 0 ? new Date(expSeconds * 1000) : null;
+    const sameLocalDay = expiresAt && expiresAt.getFullYear() === new Date().getFullYear()
+        && expiresAt.getMonth() === new Date().getMonth()
+        && expiresAt.getDate() === new Date().getDate();
+    document.getElementById('modal-username').textContent = info.username || session.username;
+    document.getElementById('modal-type').textContent = String(info.is_trial) === '1' ? 'DEMO' : 'PREMIUM';
+    document.getElementById('modal-expiration').textContent = `Vence: ${expiresAt
+        ? new Intl.DateTimeFormat('es', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(expiresAt)
+        : 'Ilimitado'}`;
+    document.getElementById('modal-expiring-today').classList.toggle('hidden', !sameLocalDay);
+    document.getElementById('modal-connections').textContent = `${info.active_cons || 0}/${info.max_connections || 1}`;
+    const remainingDays = expiresAt ? Math.max(0, Math.ceil((expiresAt.getTime() - Date.now()) / 86400000)) : null;
+    document.getElementById('modal-warning').textContent = expiresAt
+        ? (remainingDays === 0 ? 'Tu cuenta vence hoy. Renueva para evitar interrupciones.' : `Tu cuenta vence en ${remainingDays} días.`)
+        : 'Tu cuenta no tiene fecha de vencimiento.';
+    modal.classList.remove('hidden');
+    let remaining = 8;
+    const closeButton = document.getElementById('account-close');
+    closeButton.textContent = `Cerrar (${remaining})`;
+    const timer = window.setInterval(() => {
+        remaining -= 1;
+        if (remaining <= 0) {
+            window.clearInterval(timer);
+            modal.classList.add('hidden');
+            return;
+        }
+        closeButton.textContent = `Cerrar (${remaining})`;
+    }, 1000);
+    closeButton.onclick = () => {
+        window.clearInterval(timer);
+        modal.classList.add('hidden');
+    };
+}
 
 function fillAccountCard() {
     const i = session.info;
@@ -85,7 +177,7 @@ function fillAccountCard() {
     document.getElementById('set-cons').textContent = `${i.active_cons || 0}/${i.max_connections || 1}`;
     if (i.exp_date) {
         const expMs = i.exp_date * 1000;
-        document.getElementById('set-exp').textContent = new Date(expMs).toLocaleDateString();
+        document.getElementById('set-exp').textContent = new Intl.DateTimeFormat('es', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(expMs));
         document.getElementById('set-days').textContent = Math.max(0, Math.ceil((expMs - Date.now()) / 86400000));
     } else {
         document.getElementById('set-exp').textContent = 'Ilimitado';
