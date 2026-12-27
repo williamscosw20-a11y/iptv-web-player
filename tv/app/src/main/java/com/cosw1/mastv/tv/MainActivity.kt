@@ -600,7 +600,7 @@ private fun TvFullscreenPlayer(
         if (controlsVisible) controlsVisible = false
     }
     LaunchedEffect(controlsVisible) {
-        if (controlsVisible && activeCh != null) {
+        if (controlsVisible && title.isNotBlank()) {
             withFrameNanos { }
             playFocus.requestFocus()
         }
@@ -617,7 +617,7 @@ private fun TvFullscreenPlayer(
                     return@onPreviewKeyEvent consumedKeys.remove(code)
                 }
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                if (controlsVisible && activeCh != null) {
+                if (controlsVisible && title.isNotBlank()) {
                     lastInteraction = System.currentTimeMillis()
                     return@onPreviewKeyEvent false
                 }
