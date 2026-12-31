@@ -1156,31 +1156,151 @@ fun LiveTvScreen(
                 modifier = Modifier.width(175.dp).height(56.dp),
             )
         }
-        Row(Modifier.fillMaxWidth().weight(1f)) {
-            LazyColumn(Modifier.weight(0.38f).fillMaxSize().background(Color(0xFF0D0D0D))) {
-                items(cats) { cat ->
-                    val sel = cat.id == activeCat?.id
-                    Row(Modifier.fillMaxWidth().background(if (sel) Color(0xFF1F140D) else Color.Transparent).clickable { activeCat = cat }.padding(vertical = 14.dp, horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.width(4.dp).height(20.dp).background(if (sel) OrangeMain else Color.Transparent)); Spacer(Modifier.width(6.dp))
-                        Text(cat.name, color = if (sel) OrangeMain else Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(0.36f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Brush.verticalGradient(listOf(Color(0xFF14141A), Color(0xFF0C0C10))))
+                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        text = "CATEGORÍAS TV",
+                        color = OrangeMain,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
+                    )
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(cats, key = { it.id }) { cat ->
+                            val sel = cat.id == activeCat?.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (sel) OrangeMain.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.04f))
+                                    .tvControlClick(shape = RoundedCornerShape(10.dp), focusedScale = 1.03f) {
+                                        activeCat = cat
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = cat.name,
+                                    color = if (sel) Color.White else Color(0xFFB8BCC8),
+                                    fontSize = 11.sp,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (sel) {
+                                    Box(Modifier.size(7.dp).clip(CircleShape).background(OrangeMain))
+                                }
+                            }
+                        }
                     }
                 }
-            }
-            val filtered = channels.filter { it.name.contains(search, ignoreCase = true) }
-            LazyColumn(Modifier.weight(0.62f).fillMaxSize().background(Color(0xFF111111))) {
-                itemsIndexed(filtered) { idx, ch ->
-                    val sel = ch.id == activeCh?.id
-                    Row(Modifier.fillMaxWidth().background(if (sel) OrangeMain.copy(0.18f) else Color.Transparent).clickable { playChannelAt(channels.indexOf(ch)) }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${idx + 1}", color = Color.Gray, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(24.dp))
-                        AsyncImage(model = ch.icon, contentDescription = null, modifier = Modifier.size(34.dp).clip(RoundedCornerShape(6.dp)).background(Color.White).padding(2.dp), contentScale = ContentScale.Fit)
-                        Spacer(Modifier.width(10.dp)); Text(ch.name, color = if (sel) OrangeMain else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+                val filtered = channels.filter { it.name.contains(search, ignoreCase = true) }
+                Column(
+                    modifier = Modifier
+                        .weight(0.64f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF121217))
+                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        text = (activeCat?.name ?: "CANALES EN VIVO").uppercase(),
+                        color = Color(0xFF8E92A4),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
+                    )
+                    AnimatedContent(
+                        targetState = Pair(activeCat?.id, search),
+                        transitionSpec = { (fadeIn(tween(220)) + slideInVertically { it / 16 }) togetherWith fadeOut(tween(150)) },
+                        label = "live-channels-transition",
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    ) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            itemsIndexed(filtered) { idx, ch ->
+                                val sel = ch.id == activeCh?.id
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (sel) OrangeMain.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.04f))
+                                        .tvControlClick(shape = RoundedCornerShape(12.dp), focusedScale = 1.02f) {
+                                            playChannelAt(channels.indexOf(ch))
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}",
+                                        color = if (sel) OrangeMain else Color.Gray,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier.width(26.dp)
+                                    )
+                                    AsyncImage(
+                                        model = ch.icon,
+                                        contentDescription = null,
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color.White)
+                                            .padding(3.dp),
+                                        contentScale = ContentScale.Fit
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = ch.name,
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (sel) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(OrangeMain)
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text("EN VIVO", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Black)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
 }
-
 @Composable
 private fun TvLiveChannelControls(
     isPlaying: Boolean,
