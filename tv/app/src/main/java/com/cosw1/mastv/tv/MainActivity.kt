@@ -1329,61 +1329,355 @@ fun VodHomeScreen(dns: String, user: String, pass: String, isDramaOnly: Boolean,
         } catch (_: Exception) {}
     }
 
-    Box(Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize().padding(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (isDramaOnly) "DRAMABOX" else "MASTV", color = OrangeMain, fontWeight = FontWeight.Black, fontSize = 18.sp)
-            Spacer(Modifier.width(10.dp)); OutlinedTextField(value = search, onValueChange = { search = it }, placeholder = { Text("Buscar...", fontSize = 12.sp) }, singleLine = true, modifier = Modifier.weight(1f).height(48.dp))
-            if (!isDramaOnly) IconButton(onClick = { showCategoryDrawer = true }) {
-                Icon(Icons.Default.FilterList, contentDescription = "Filtrar categorías", tint = OrangeMain)
-            }
-        }
-        if (!isDramaOnly) {
-            Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("PELÍCULAS", color = if (!isSeries) OrangeMain else Color.Gray, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { isSeries = false })
-                Text("SERIES", color = if (isSeries) OrangeMain else Color.Gray, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { isSeries = true })
-            }
-        }
-        val visibleItems = if (categorySelectedExplicitly) items else items.filterNot { item ->
-            isExcludedVodCategory(item.name) ||
-                cats.firstOrNull { it.id == item.categoryId }?.name?.let(::isExcludedVodCategory) == true
-        }
-        val heroItems = items.filterNot { item ->
-            isExcludedVodCategory(item.name) ||
-                cats.firstOrNull { it.id == item.categoryId }?.name?.let(::isExcludedVodCategory) == true
-        }.take(5)
-        val heroPager = rememberPagerState(pageCount = { heroItems.size })
-        LaunchedEffect(heroPager, heroItems.size) {
-            if (heroItems.size > 1) {
-                snapshotFlow { heroPager.isScrollInProgress }.collectLatest { dragging ->
-                    if (!dragging) {
-                        delay(4_000)
-                        if (!heroPager.isScrollInProgress) {
-                            heroPager.animateScrollToPage((heroPager.currentPage + 1) % heroItems.size)
+    var selectedSeriesItem by remember { mutableStateOf<StreamItem?>(null) }
+    var seriesSeasons by remember { mutableStateOf<Map<String, List<JSONObject>>>(emptyMap()) }
+    var selectedSeasonKey by remember { mutableStateOf<String?>(null) }
+    var loadingSeriesInfo by remember { mutableStateOf(false) }
+    val vodScope = rememberCoroutineScope()
+
+    BackHandler(enabled = selectedSeriesItem != null) {
+        selectedSeriesItem = null
+        seriesSeasons = emptyMap()
+        selectedSeasonKey = null
+    }
+
+    fun openVodOrSeries(item: StreamItem) {
+        if (!isSeries) {
+            onPlayVod("$dns/movie/$user/$pass/${item.id}.${item.ext}", item.name)
+        } else {
+            selectedSeriesItem = item
+            loadingSeriesInfo = true
+            seriesSeasons = emptyMap()
+            selectedSeasonKey = null
+            vodScope.launch {
+                try {
+                    val raw = apiCache.fetch("$dns/player_api.php?username=$user&password=$pass&action=get_series_info&series_id=${item.id}", 5000)
+                    val obj = JSONObject(raw)
+                    val epsObj = obj.optJSONObject("episodes")
+                    val map = linkedMapOf<String, List<JSONObject>>()
+                    if (epsObj != null) {
+                        val keys = epsObj.keys().asSequence().toList().sortedBy { it.toIntOrNull() ?: 999 }
+                        for (k in keys) {
+                            val arr = epsObj.optJSONArray(k) ?: continue
+                            val list = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                            if (list.isNotEmpty()) map[k] = list
                         }
+                    }
+                    seriesSeasons = map
+                    selectedSeasonKey = map.keys.firstOrNull()
+                } catch (_: Exception) {
+                } finally {
+                    loadingSeriesInfo = false
+                }
+            }
+        }
+    }
+
+    Row(Modifier.fillMaxSize().background(BgDark)) {
+        Column(
+            modifier = Modifier
+                .width(235.dp)
+                .fillMaxHeight()
+                .background(Brush.verticalGradient(listOf(Color(0xFF14141A), Color(0xFF0C0C10))))
+                .padding(horizontal = 14.dp, vertical = 18.dp)
+        ) {
+            Text(
+                text = if (isDramaOnly) "DRAMABOX" else "CATÁLOGO",
+                color = OrangeMain,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier.padding(start = 6.dp, bottom = 10.dp)
+            )
+            if (!isDramaOnly) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf("PELÍCULAS" to false, "SERIES" to true).forEach { (label, mode) ->
+                        val active = isSeries == mode
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (active) OrangeMain else Color.Transparent)
+                                .tvControlClick(shape = RoundedCornerShape(9.dp), focusedScale = 1.03f) {
+                                    isSeries = mode
+                                    selectedSeriesItem = null
+                                }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+            Text(
+                text = "CATEGORÍAS",
+                color = Color(0xFF8E92A4),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
+            )
+            LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                item {
+                    val isAll = activeCat == null
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isAll) OrangeMain.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.04f))
+                            .tvControlClick(shape = RoundedCornerShape(10.dp), focusedScale = 1.02f) {
+                                categorySelectedExplicitly = false
+                                activeCat = null
+                                selectedSeriesItem = null
+                            }
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isSeries) "Todas las Series" else "Todas las Películas",
+                            color = if (isAll) Color.White else Color(0xFFB8BCC8),
+                            fontSize = 12.sp,
+                            fontWeight = if (isAll) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                items(cats, key = { it.id }) { cat ->
+                    val sel = activeCat?.id == cat.id
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (sel) OrangeMain.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.04f))
+                            .tvControlClick(shape = RoundedCornerShape(10.dp), focusedScale = 1.02f) {
+                                categorySelectedExplicitly = true
+                                activeCat = cat
+                                selectedSeriesItem = null
+                            }
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = cat.name,
+                            color = if (sel) Color.White else Color(0xFFB8BCC8),
+                            fontSize = 12.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (sel) Box(Modifier.size(7.dp).clip(CircleShape).background(OrangeMain))
                     }
                 }
             }
         }
-        if (heroItems.isNotEmpty()) {
-            Box(
-                Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF1C1C1C)).tvFocusAffordance(),
+
+        Box(Modifier.width(1.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.08f)))
+
+        Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 22.dp, vertical = 16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                HorizontalPager(state = heroPager, modifier = Modifier.fillMaxSize()) { page ->
-                    val item = heroItems[page]
-                    Box(Modifier.fillMaxSize().clickable { if (!isSeries) onPlayVod("$dns/movie/$user/$pass/${item.id}.${item.ext}", item.name) }) {
-                        AsyncImage(model = item.icon, contentDescription = item.name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f)))))
-                        Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
-                            Text("DESTACADO", color = OrangeMain, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            Text(item.name, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.Center) {
-                                repeat(heroItems.size) { index ->
-                                    Box(
-                                        Modifier.padding(horizontal = 4.dp).size(if (index == heroPager.currentPage) 9.dp else 6.dp)
-                                            .clip(CircleShape)
-                                            .background(if (index == heroPager.currentPage) OrangeMain else Color.White.copy(alpha = 0.45f)),
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = (activeCat?.name ?: if (isSeries) "TODAS LAS SERIES" else "TODAS LAS PELÍCULAS").uppercase(),
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (isSeries) "Selecciona una serie para ver temporadas y episodios" else "Presiona OK sobre cualquier título para reproducir",
+                        color = Color(0xFF9CA0B0),
+                        fontSize = 12.sp
+                    )
+                }
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = { Text("Buscar...", fontSize = 12.sp, color = Color.Gray) },
+                    singleLine = true,
+                    modifier = Modifier.width(220.dp).height(48.dp)
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            val activeSeries = selectedSeriesItem
+            if (activeSeries != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFF14141B))
+                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
+                        .padding(20.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .tvControlClick(shape = RoundedCornerShape(10.dp), focusedScale = 1.04f) {
+                                    selectedSeriesItem = null
+                                }
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Default.ArrowBack, contentDescription = "Volver", tint = OrangeMain, modifier = Modifier.size(18.dp))
+                            Text("VOLVER", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            text = activeSeries.name,
+                            color = Color.White,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    if (loadingSeriesInfo) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = OrangeMain)
+                        }
+                    } else if (seriesSeasons.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("No se encontraron episodios disponibles para esta serie.", color = Color.LightGray)
+                        }
+                    } else {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(seriesSeasons.keys.toList()) { seasonKey ->
+                                val isSeasonSel = selectedSeasonKey == seasonKey
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isSeasonSel) OrangeMain else Color.White.copy(alpha = 0.08f))
+                                        .tvControlClick(shape = RoundedCornerShape(10.dp), focusedScale = 1.04f) {
+                                            selectedSeasonKey = seasonKey
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 9.dp)
+                                ) {
+                                    Text("Temporada $seasonKey", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        val episodes = seriesSeasons[selectedSeasonKey].orEmpty()
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            items(episodes) { ep ->
+                                val epId = ep.optString("id")
+                                val epNum = ep.optString("episode_num")
+                                val epTitle = ep.optString("title").ifBlank { "Episodio $epNum" }
+                                val epExt = ep.optString("container_extension", "mp4")
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.White.copy(alpha = 0.06f))
+                                        .tvControlClick(shape = RoundedCornerShape(12.dp), focusedScale = 1.03f) {
+                                            onPlayVod("$dns/series/$user/$pass/$epId.$epExt", "${activeSeries.name} - E$epNum $epTitle")
+                                        }
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, null, tint = OrangeMain, modifier = Modifier.size(22.dp))
+                                    Text(
+                                        text = "E$epNum · $epTitle",
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                val visibleItems = if (categorySelectedExplicitly) items else items.filterNot { item ->
+                    isExcludedVodCategory(item.name) ||
+                        cats.firstOrNull { it.id == item.categoryId }?.name?.let(::isExcludedVodCategory) == true
+                }
+                val filtered = visibleItems.filter { it.name.contains(search, ignoreCase = true) }.take(80)
+
+                AnimatedContent(
+                    targetState = Triple(isSeries, activeCat?.id, search),
+                    transitionSpec = { (fadeIn(tween(240)) + scaleIn(initialScale = 0.98f, animationSpec = tween(240))) togetherWith fadeOut(tween(160)) },
+                    label = "vod-catalog-transition",
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                ) {
+                    if (filtered.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("Cargando títulos o sin resultados...", color = Color.Gray, fontSize = 14.sp)
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(4),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(filtered) { item ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(CardDark)
+                                        .tvControlClick(shape = RoundedCornerShape(14.dp), focusedScale = 1.05f) {
+                                            openVodOrSeries(item)
+                                        }
+                                ) {
+                                    Box(Modifier.fillMaxWidth().height(175.dp).background(Color(0xFF1C1C24))) {
+                                        AsyncImage(
+                                            model = item.icon,
+                                            contentDescription = item.name,
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                        Box(
+                                            Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(8.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color.Black.copy(alpha = 0.72f))
+                                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isSeries) "SERIE" else "HD",
+                                                color = OrangeMain,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = item.name,
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
                                     )
                                 }
                             }
@@ -1392,101 +1686,8 @@ fun VodHomeScreen(dns: String, user: String, pass: String, isDramaOnly: Boolean,
                 }
             }
         }
-        Text(
-            activeCat?.name ?: "HOY RECOMIENDA",
-            color = Color.White,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.ExtraBold,
-        )
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.weight(1f),
-        ) {
-            items(visibleItems.filter { it.name.contains(search, ignoreCase = true) }.take(60)) { item ->
-                Column(Modifier.clip(RoundedCornerShape(10.dp)).background(CardDark).clickable { if (!isSeries) onPlayVod("$dns/movie/$user/$pass/${item.id}.${item.ext}", item.name) }) {
-                    AsyncImage(model = item.icon, contentDescription = null, modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Color.DarkGray), contentScale = ContentScale.Crop)
-                    Text(item.name, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(6.dp))
-                }
-            }
-        }
-    }
-    if (showCategoryDrawer) {
-        FastTvCategoryDrawer(
-            isSeries = isSeries,
-            categories = cats,
-            query = categorySearch,
-            selectedId = activeCat?.id,
-            onQueryChange = { categorySearch = it },
-            onSelect = {
-                categorySelectedExplicitly = true
-                activeCat = it
-                showCategoryDrawer = false
-                categorySearch = ""
-            },
-            onAll = {
-                categorySelectedExplicitly = false
-                activeCat = null
-                showCategoryDrawer = false
-                categorySearch = ""
-            },
-            onDismiss = { showCategoryDrawer = false },
-        )
-    }
     }
 }
-
-@Composable
-private fun FastTvCategoryDrawer(
-    isSeries: Boolean,
-    categories: List<CategoryItem>,
-    query: String,
-    selectedId: String?,
-    onQueryChange: (String) -> Unit,
-    onSelect: (CategoryItem) -> Unit,
-    onAll: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.65f)).clickable(onClick = onDismiss)) {
-        Column(
-            Modifier.align(Alignment.CenterEnd).fillMaxHeight().widthIn(max = 680.dp)
-                .fillMaxWidth(0.82f).background(BgDark).clickable(onClick = {}).padding(28.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (isSeries) "Categorías de Series" else "Categorías de Películas", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Cerrar categorías", tint = Color.White) }
-            }
-            OutlinedTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                placeholder = { Text(if (isSeries) "Buscar Series..." else "Buscar Películas...") },
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = OrangeMain, cursorColor = OrangeMain),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            FastTvCategoryRow(if (isSeries) "Todas las Series" else "Todas las Películas", selectedId == null, onAll)
-            LazyColumn {
-                items(categories.filter { it.name.contains(query.trim(), true) }, key = { it.id }) { category ->
-                    FastTvCategoryRow(category.name, category.id == selectedId) { onSelect(category) }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FastTvCategoryRow(name: String, selected: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().tvFocusAffordance().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Default.Apps, contentDescription = null, tint = OrangeMain, modifier = Modifier.size(24.dp))
-        Text(name, color = Color.White, fontSize = 18.sp, modifier = Modifier.weight(1f).padding(start = 16.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (selected) Icon(Icons.Default.Check, contentDescription = "Seleccionada", tint = OrangeMain)
-    }
-}
-
 @Composable
 fun SettingsScreen(user: String, exp: String, days: String, cons: String, serverName: String, accountType: String, onLogout: () -> Unit) {
     val ctx = LocalContext.current
